@@ -1,1 +1,9 @@
-{"doctype":"Page","name":"print-studio","module":"Print Studio","page_name":"print-studio","title":"AI Print Studio","standard":"Yes","roles":[{"role":"System Manager"}]}
+{
+  "doctype": "Page",
+  "name": "print-studio",
+  "module": "Print Studio",
+  "page_name": "print-studio",
+  "title": "AI Print Studio",
+  "standard": "Yes",
+  "roles": [{ "role": "System Manager" }]
+}

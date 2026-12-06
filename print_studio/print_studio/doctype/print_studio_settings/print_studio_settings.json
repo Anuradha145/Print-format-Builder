@@ -1,18 +1,88 @@
 {
- "doctype": "DocType", "name": "Print Studio Settings", "module": "Print Studio", "issingle": 1,
- "field_order": ["provider", "api_key", "model_name", "limits", "max_upload_size_mb", "max_pages", "daily_job_cap", "retention_days", "default_paper_size", "allowed_roles", "require_consent"],
- "fields": [
-  {"fieldname":"provider","label":"AI Provider","fieldtype":"Select","options":"\nOpenAI\nAnthropic","default":"OpenAI","reqd":1},
-  {"fieldname":"api_key","label":"API Key","fieldtype":"Password"},
-  {"fieldname":"model_name","label":"Model Name","fieldtype":"Data"},
-  {"fieldname":"limits","label":"Limits","fieldtype":"Section Break"},
-  {"fieldname":"max_upload_size_mb","label":"Maximum Upload Size (MB)","fieldtype":"Int","default":"10","reqd":1},
-  {"fieldname":"max_pages","label":"Maximum Pages","fieldtype":"Int","default":"5","reqd":1},
-  {"fieldname":"daily_job_cap","label":"Daily Job Cap","fieldtype":"Int","default":"50","reqd":1},
-  {"fieldname":"retention_days","label":"Retention Days","fieldtype":"Int","default":"7","reqd":1},
-  {"fieldname":"default_paper_size","label":"Default Paper Size","fieldtype":"Select","options":"A4\nLetter\nLegal","default":"A4"},
-  {"fieldname":"allowed_roles","label":"Allowed Roles","fieldtype":"Table MultiSelect","options":"Has Role"},
-  {"fieldname":"require_consent","label":"Require Consent Acknowledgement","fieldtype":"Check","default":"1"}
- ],
- "permissions": [{"role":"System Manager","read":1,"write":1,"create":1,"delete":1}]
+  "doctype": "DocType",
+  "name": "Print Studio Settings",
+  "module": "Print Studio",
+  "issingle": 1,
+  "field_order": [
+    "provider",
+    "api_key",
+    "model_name",
+    "limits",
+    "max_upload_size_mb",
+    "max_pages",
+    "daily_job_cap",
+    "retention_days",
+    "default_paper_size",
+    "allowed_roles",
+    "require_consent"
+  ],
+  "fields": [
+    {
+      "fieldname": "provider",
+      "label": "AI Provider",
+      "fieldtype": "Select",
+      "options": "\nOpenAI\nAnthropic",
+      "default": "OpenAI",
+      "reqd": 1
+    },
+    { "fieldname": "api_key", "label": "API Key", "fieldtype": "Password" },
+    { "fieldname": "model_name", "label": "Model Name", "fieldtype": "Data" },
+    { "fieldname": "limits", "label": "Limits", "fieldtype": "Section Break" },
+    {
+      "fieldname": "max_upload_size_mb",
+      "label": "Maximum Upload Size (MB)",
+      "fieldtype": "Int",
+      "default": "10",
+      "reqd": 1
+    },
+    {
+      "fieldname": "max_pages",
+      "label": "Maximum Pages",
+      "fieldtype": "Int",
+      "default": "5",
+      "reqd": 1
+    },
+    {
+      "fieldname": "daily_job_cap",
+      "label": "Daily Job Cap",
+      "fieldtype": "Int",
+      "default": "50",
+      "reqd": 1
+    },
+    {
+      "fieldname": "retention_days",
+      "label": "Retention Days",
+      "fieldtype": "Int",
+      "default": "7",
+      "reqd": 1
+    },
+    {
+      "fieldname": "default_paper_size",
+      "label": "Default Paper Size",
+      "fieldtype": "Select",
+      "options": "A4\nLetter\nLegal",
+      "default": "A4"
+    },
+    {
+      "fieldname": "allowed_roles",
+      "label": "Allowed Roles",
+      "fieldtype": "Table MultiSelect",
+      "options": "Has Role"
+    },
+    {
+      "fieldname": "require_consent",
+      "label": "Require Consent Acknowledgement",
+      "fieldtype": "Check",
+      "default": "1"
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 1,
+      "create": 1,
+      "delete": 1
+    }
+  ]
 }
