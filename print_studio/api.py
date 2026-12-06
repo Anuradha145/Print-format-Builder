@@ -8,6 +8,7 @@ from frappe import _
 from frappe.utils import nowdate
 
 from print_studio.compiler import compile_layout
+from print_studio.validation import validate_layout
 
 
 def check_access(doctype: str) -> None:
@@ -148,7 +149,12 @@ def save_layout(doctype: str, title: str, layout: str) -> str:
     if not title or len(title) > 80:
         frappe.throw(_("Enter a title of at most 80 characters"))
     try:
-        html, css = compile_layout(frappe.parse_json(layout), schema_for(doctype))
+        parsed_layout = frappe.parse_json(layout)
+        fields = schema_for(doctype)
+        warnings = validate_layout(parsed_layout, fields)
+        if any(warning.get("possible_data") for warning in warnings):
+            frappe.throw(_("The layout contains possible sample data. Remove it before saving."))
+        html, css = compile_layout(parsed_layout, fields)
     except (ValueError, TypeError):
         frappe.throw(_("The layout contains invalid or unknown fields"))
     frappe.get_jenv().parse(html)
@@ -186,6 +192,11 @@ def apply_mapping_decisions(job_name: str, layout: str, decisions: str = "[]") -
         parsed_decisions = frappe.parse_json(decisions)
         if not isinstance(parsed_decisions, list) or len(parsed_decisions) > 200:
             raise ValueError
+        warnings = validate_layout(
+            parsed_layout, schema_for(job.reference_doctype), job.extracted_text or ""
+        )
+        if any(warning.get("possible_data") for warning in warnings):
+            frappe.throw(_("The layout contains possible sample data. Remove it before saving."))
         html, css = compile_layout(parsed_layout, schema_for(job.reference_doctype))
         frappe.get_jenv().parse(html)
     except (ValueError, TypeError):
@@ -229,7 +240,7 @@ def apply_mapping_decisions(job_name: str, layout: str, decisions: str = "[]") -
 def save_job_as_print_format(job_name: str, title: str) -> str:
     """Create a new custom Print Format; deliberately never updates an existing format."""
     job = _job_for_current_user(job_name)
-    if job.status not in {"Needs Review", "Ready"} or not job.parsed_ir:
+    if job.status != "Ready" or not job.parsed_ir:
         frappe.throw(_("Complete analysis and mapping review before saving."))
     print_format = save_layout(job.reference_doctype, title, job.parsed_ir)
     job.db_set("linked_print_format", print_format, commit=True)

@@ -5,6 +5,5 @@ app_description = "Safe, editable AI-assisted print format creation"
 app_email = "support@example.invalid"
 app_license = "MIT"
 
-doctype_js = {"Print Format": "public/js/print_format.js"}
-
-scheduler_events = {"daily": ["print_studio.cleanup.purge_expired_jobs"]}
+# Retention is disabled until uploads are owned by jobs and shared-file deletion
+# is safe. The visual editor is not yet implemented.
