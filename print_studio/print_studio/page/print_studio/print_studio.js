@@ -30,7 +30,9 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
       "4. Review generated format",
     )}</h4><p class="text-muted">${__(
       "Review and edit the layout below. Remove sample values from labels and use document field names for dynamic values.",
-    )}</p><textarea class="form-control ps-layout" rows="18" spellcheck="false"></textarea><label>${__(
+    )}</p><div class="ps-mappings"></div><details><summary>${__(
+      "Advanced layout JSON",
+    )}</summary><textarea class="form-control ps-layout" rows="18" spellcheck="false"></textarea></details><label>${__(
       "Copy labels (one per line; leave blank for a single copy)",
     )}</label><textarea class="form-control ps-copies" rows="3"></textarea><div class="ps-title"></div><button class="btn btn-primary ps-save">${__(
       "Save as new Print Format",
@@ -58,7 +60,49 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
     },
     render_input: true,
   });
-  let uploadedFile, jobName, layout;
+  let uploadedFile, jobName, jobDoctype, layout, schema;
+  const renderMappings = () => {
+    const container = panel.find(".ps-mappings").empty();
+    layout.blocks.forEach((block, index) => {
+      const original = { ...block };
+      const row = $('<div class="form-group"></div>').appendTo(container);
+      $("<label></label>")
+        .text(__("Element {0}", [index + 1]))
+        .appendTo(row);
+      const select = $('<select class="form-control"></select>').appendTo(row);
+      const option = (value, label) =>
+        $("<option></option>").val(value).text(label).appendTo(select);
+      if (block.type === "table") {
+        option("keep", __("Keep table: {0}", [block.field]));
+      } else {
+        if (block.type === "label")
+          option("keep", __("Keep label: {0}", [block.text]));
+        Object.entries(schema).forEach(([name, info]) => {
+          if (info.fieldtype !== "Table")
+            option(`field:${name}`, `${info.label} (${name})`);
+        });
+      }
+      option("hide", __("Hide"));
+      if (block.type === "field") select.val(`field:${block.field}`);
+      select.on("change", () => {
+        const value = select.val();
+        if (value === "hide") block._hidden = true;
+        else {
+          delete block._hidden;
+          if (value === "keep") {
+            Object.keys(block).forEach((key) => delete block[key]);
+            Object.assign(block, original);
+          }
+          if (value.startsWith("field:")) {
+            delete block.text;
+            block.type = "field";
+            block.field = value.slice(6);
+          }
+        }
+        panel.find(".ps-layout").val(JSON.stringify(layout, null, 2));
+      });
+    });
+  };
   const setStatus = (message, kind = "text-muted") =>
     panel
       .find(".ps-status")
@@ -109,18 +153,26 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
         "text-danger",
       );
     layout = result.layout;
+    schema = (
+      await frappe.call({
+        method: "print_studio.api.get_schema",
+        args: { doctype: jobDoctype },
+      })
+    ).message;
     panel.find(".ps-layout").val(JSON.stringify(layout, null, 2));
+    renderMappings();
     panel.find(".ps-review").removeClass("hide");
   };
   panel.find(".ps-generate").on("click", async () => {
     if (!panel.find(".ps-consent-check").prop("checked"))
       return frappe.msgprint(__("Please acknowledge the AI-provider notice."));
     setStatus(__("Queueing analysis…"));
+    jobDoctype = doctype.get_value();
     jobName = (
       await frappe.call({
         method: "print_studio.api.start_analysis",
         args: {
-          doctype: doctype.get_value(),
+          doctype: jobDoctype,
           file_name: uploadedFile,
           comments: panel.find(".ps-comments").val(),
           consent: 1,
@@ -139,6 +191,7 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
         __("The layout is not valid JSON. Correct it before saving."),
       );
     }
+    layout.blocks = layout.blocks.filter((block) => !block._hidden);
     const copies = panel
       .find(".ps-copies")
       .val()
