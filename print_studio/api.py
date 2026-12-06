@@ -144,6 +144,15 @@ def get_analysis(job_name: str) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
+def cancel_analysis(job_name: str) -> None:
+    job = _job_for_current_user(job_name)
+    status = frappe.db.get_value("Print Studio Job", job.name, "status", for_update=True)
+    if status not in {"Queued", "Reading", "Analysing", "Mapping", "Building", "Validating"}:
+        frappe.throw(_("This job can no longer be cancelled."))
+    job.db_set("status", "Cancelled")
+
+
+@frappe.whitelist(methods=["POST"])
 def save_layout(doctype: str, title: str, layout: str) -> str:
     check_access(doctype)
     if not title or len(title) > 80:

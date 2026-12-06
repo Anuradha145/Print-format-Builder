@@ -11,11 +11,24 @@ from print_studio.providers import ProviderError, analyse
 from print_studio.validation import validate_layout
 
 
+class JobCancelled(Exception):
+    pass
+
+
+def set_stage(job, status: str) -> None:
+    """Lock the job so a cancellation cannot be overwritten by a later stage."""
+    current = frappe.db.get_value("Print Studio Job", job.name, "status", for_update=True)
+    if current == "Cancelled":
+        frappe.db.rollback()
+        raise JobCancelled
+    job.db_set("status", status, commit=True)
+
+
 def run_analysis(job_name: str, file_name: str) -> None:
     job = frappe.get_doc("Print Studio Job", job_name)
     try:
         settings = frappe.get_single("Print Studio Settings")
-        job.db_set("status", "Reading", commit=True)
+        set_stage(job, "Reading")
         file = frappe.get_doc("File", file_name)
         if not file.is_private or file.file_url != job.uploaded_file:
             raise ValueError("Reference file is no longer available")
@@ -24,7 +37,7 @@ def run_analysis(job_name: str, file_name: str) -> None:
             int(settings.max_upload_size_mb or 10) * 1024 * 1024,
             int(settings.max_pages or 5),
         )
-        job.db_set("status", "Analysing", commit=True)
+        set_stage(job, "Analysing")
         layout = analyse(
             job.provider,
             settings.get_password("api_key"),
@@ -33,12 +46,17 @@ def run_analysis(job_name: str, file_name: str) -> None:
             schema_for(job.reference_doctype),
             job.comments or "",
         )
-        job.db_set("status", "Validating", commit=True)
+        set_stage(job, "Validating")
         warnings = validate_layout(
             layout, schema_for(job.reference_doctype), "\n".join(page.text for page in pages)
         )
         html, css = compile_layout(layout, schema_for(job.reference_doctype))
         frappe.get_jenv().parse(html)
+        set_stage(job, "Building")
+        current = frappe.db.get_value("Print Studio Job", job.name, "status", for_update=True)
+        if current == "Cancelled":
+            frappe.db.rollback()
+            raise JobCancelled
         job.db_set(
             {
                 "status": "Needs Review",
@@ -60,8 +78,14 @@ def run_analysis(job_name: str, file_name: str) -> None:
                     },
                 )
         job.save(ignore_permissions=True)
+    except JobCancelled:
+        return
     except (ValueError, ProviderError):
         frappe.db.rollback()
+        try:
+            set_stage(job, "Failed")
+        except JobCancelled:
+            return
         job.db_set(
             {
                 "status": "Failed",
@@ -74,6 +98,10 @@ def run_analysis(job_name: str, file_name: str) -> None:
         )
     except Exception:
         frappe.db.rollback()
+        try:
+            set_stage(job, "Failed")
+        except JobCancelled:
+            return
         job.db_set(
             {"status": "Failed", "error_log": "The job could not be completed. Please try again."},
             commit=True,

@@ -25,6 +25,8 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
     )}</label>
 		<button class="btn btn-primary ps-generate" disabled>${__(
       "Generate",
+    )}</button> <button class="btn btn-default ps-cancel hide">${__(
+      "Cancel",
     )}</button><div class="ps-status" aria-live="polite"></div>
 		<div class="ps-review hide"><h4>${__(
       "4. Review generated format",
@@ -147,11 +149,14 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
       ].includes(result.status)
     )
       return setTimeout(poll, 1500);
-    if (result.status === "Failed" || result.status === "Cancelled")
+    if (result.status === "Failed" || result.status === "Cancelled") {
+      panel.find(".ps-cancel").addClass("hide");
       return setStatus(
         result.error || __("Generation did not complete."),
         "text-danger",
       );
+    }
+    panel.find(".ps-cancel").addClass("hide");
     layout = result.layout;
     schema = (
       await frappe.call({
@@ -180,7 +185,17 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
         freeze: true,
       })
     ).message;
+    panel.find(".ps-cancel").removeClass("hide");
     poll();
+  });
+  panel.find(".ps-cancel").on("click", async () => {
+    await frappe.call({
+      method: "print_studio.api.cancel_analysis",
+      args: { job_name: jobName },
+      freeze: true,
+    });
+    panel.find(".ps-cancel").addClass("hide");
+    setStatus(__("Cancelled"));
   });
   panel.find(".ps-save").on("click", async () => {
     if (!title.get_value()) return frappe.msgprint(__("Enter a format title."));
