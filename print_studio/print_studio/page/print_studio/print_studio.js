@@ -1,0 +1,42 @@
+frappe.pages["print-studio"].on_page_load = function (wrapper) {
+	const page = frappe.ui.make_app_page({ parent: wrapper, title: __("AI Print Studio"), single_column: true });
+	const body = $(page.body);
+	body.append(`<div class="ps-builder">
+		<div class="alert alert-info">${__("Your private reference and extracted text will be sent to the configured AI provider when you generate a format.")}</div>
+		<h4>${__("1. Choose a DocType")}</h4><div class="ps-doctype"></div>
+		<h4>${__("2. Upload a reference")}</h4><p class="text-muted">${__("PDF, PNG, JPG, JPEG and WebP only. Word and Excel are not supported yet.")}</p><button class="btn btn-default ps-upload">${__("Choose reference file")}</button><span class="ps-file text-muted"></span>
+		<h4>${__("3. Add instructions")}</h4><textarea class="form-control ps-comments" maxlength="4000" rows="4" placeholder="${__("For example: show HSN column; put logo top-left; use three copies.")}"></textarea>
+		<label class="checkbox"><input class="ps-consent-check" type="checkbox"> ${__("I understand that this reference will be sent to the configured AI provider.")}</label>
+		<button class="btn btn-primary ps-generate" disabled>${__("Generate")}</button><div class="ps-status" aria-live="polite"></div>
+		<div class="ps-review hide"><h4>${__("4. Review generated format")}</h4><p class="text-muted">${__("Check every binding before saving. Static values must never be accepted as document data.")}</p><pre class="ps-layout"></pre><div class="ps-title"></div><button class="btn btn-primary ps-save">${__("Save as new Print Format")}</button></div>
+	</div>`);
+	const panel = body.find(".ps-builder");
+	const doctype = frappe.ui.form.make_control({ parent: panel.find(".ps-doctype"), df: { fieldtype: "Link", fieldname: "doctype", label: __("DocType"), options: "DocType", reqd: 1 }, render_input: true });
+	const title = frappe.ui.form.make_control({ parent: panel.find(".ps-title"), df: { fieldtype: "Data", fieldname: "title", label: __("Format title"), reqd: 1 }, render_input: true });
+	let uploadedFile, jobName, layout;
+	const setStatus = (message, kind = "text-muted") => panel.find(".ps-status").html(`<p class="${kind}">${frappe.utils.escape_html(message)}</p>`);
+	const canGenerate = () => panel.find(".ps-generate").prop("disabled", !(doctype.get_value() && uploadedFile));
+	doctype.$input.on("change", canGenerate);
+	panel.find(".ps-upload").on("click", () => new frappe.ui.FileUploader({ folder: "Home/Attachments", is_private: 1, restrictions: { allowed_file_types: [".pdf", ".png", ".jpg", ".jpeg", ".webp"] }, on_success(file) { uploadedFile = file.name; panel.find(".ps-file").text(` ${file.file_name}`); canGenerate(); } }));
+	const poll = async () => {
+		const result = (await frappe.call({ method: "print_studio.api.get_analysis", args: { job_name: jobName } })).message;
+		setStatus(__("Status: {0}", [result.status]));
+		if (["Queued", "Reading", "Analysing", "Mapping", "Building", "Validating"].includes(result.status)) return setTimeout(poll, 1500);
+		if (result.status === "Failed" || result.status === "Cancelled") return setStatus(result.error || __("Generation did not complete."), "text-danger");
+		layout = result.layout;
+		panel.find(".ps-layout").text(JSON.stringify(layout, null, 2));
+		panel.find(".ps-review").removeClass("hide");
+	};
+	panel.find(".ps-generate").on("click", async () => {
+		if (!panel.find(".ps-consent-check").prop("checked")) return frappe.msgprint(__("Please acknowledge the AI-provider notice."));
+		setStatus(__("Queueing analysis…"));
+		jobName = (await frappe.call({ method: "print_studio.api.start_analysis", args: { doctype: doctype.get_value(), file_name: uploadedFile, comments: panel.find(".ps-comments").val(), consent: 1 }, freeze: true })).message;
+		poll();
+	});
+	panel.find(".ps-save").on("click", async () => {
+		if (!title.get_value()) return frappe.msgprint(__("Enter a format title."));
+		await frappe.call({ method: "print_studio.api.apply_mapping_decisions", args: { job_name: jobName, layout: JSON.stringify(layout), decisions: "[]" }, freeze: true });
+		const result = await frappe.call({ method: "print_studio.api.save_job_as_print_format", args: { job_name: jobName, title: title.get_value() }, freeze: true });
+		frappe.set_route("Form", "Print Format", result.message);
+	});
+};

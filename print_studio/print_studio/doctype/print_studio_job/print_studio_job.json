@@ -1,0 +1,22 @@
+{
+ "doctype":"DocType", "name":"Print Studio Job", "module":"Print Studio", "autoname":"format:PSJ-.#####", "track_changes":1,
+ "field_order":["reference_doctype","uploaded_file","file_hash","comments","status","consent_acknowledged","parsed_ir","mapping_decisions","generated_html","generated_css","linked_print_format","provider","model","token_usage","estimated_cost","error_log","extracted_text","created_by"],
+ "fields":[
+  {"fieldname":"reference_doctype","label":"Reference DocType","fieldtype":"Link","options":"DocType","reqd":1,"in_list_view":1},
+  {"fieldname":"uploaded_file","label":"Uploaded File","fieldtype":"Attach","reqd":1},
+  {"fieldname":"file_hash","label":"File Hash","fieldtype":"Data","read_only":1},
+  {"fieldname":"comments","label":"Custom Comments","fieldtype":"Text Editor"},
+  {"fieldname":"status","label":"Status","fieldtype":"Select","options":"Queued\nReading\nAnalysing\nMapping\nBuilding\nValidating\nNeeds Review\nReady\nFailed\nCancelled","default":"Queued","in_list_view":1,"read_only":1},
+  {"fieldname":"consent_acknowledged","label":"Consent Acknowledged","fieldtype":"Check"},
+  {"fieldname":"parsed_ir","label":"Parsed IR","fieldtype":"Code","options":"JSON","read_only":1},
+  {"fieldname":"mapping_decisions","label":"Mapping Decisions","fieldtype":"Table","options":"Print Studio Mapping Decision"},
+  {"fieldname":"generated_html","label":"Generated HTML","fieldtype":"Code","options":"HTML","read_only":1},
+  {"fieldname":"generated_css","label":"Generated CSS","fieldtype":"Code","options":"CSS","read_only":1},
+  {"fieldname":"linked_print_format","label":"Print Format","fieldtype":"Link","options":"Print Format","read_only":1},
+  {"fieldname":"provider","label":"Provider","fieldtype":"Data","read_only":1}, {"fieldname":"model","label":"Model","fieldtype":"Data","read_only":1},
+  {"fieldname":"token_usage","label":"Token Usage","fieldtype":"Int","read_only":1}, {"fieldname":"estimated_cost","label":"Estimated Cost","fieldtype":"Currency","read_only":1},
+  {"fieldname":"error_log","label":"Sanitised Error Log","fieldtype":"Small Text","read_only":1}, {"fieldname":"extracted_text","label":"Extracted Text","fieldtype":"Long Text","read_only":1},
+  {"fieldname":"created_by","label":"Created By","fieldtype":"Link","options":"User","read_only":1}
+ ],
+ "permissions":[{"role":"System Manager","read":1,"write":1,"create":1,"delete":1,"print":1}]
+}

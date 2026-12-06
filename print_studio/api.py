@@ -1,0 +1,243 @@
+from __future__ import annotations
+
+import hashlib
+import json
+
+import frappe
+from frappe import _
+from frappe.utils import nowdate
+
+from print_studio.compiler import compile_layout
+
+
+def check_access(doctype: str) -> None:
+    settings = frappe.get_single("Print Studio Settings")
+    roles = {row.role for row in settings.allowed_roles} or {"System Manager"}
+    if not roles.intersection(frappe.get_roles()):
+        frappe.throw(_("Not permitted"), frappe.PermissionError)
+    if not frappe.has_permission("Print Format", "create") or not frappe.has_permission(
+        doctype, "print"
+    ):
+        frappe.throw(
+            _("Print and Print Format creation permissions are required"), frappe.PermissionError
+        )
+    meta = frappe.get_meta(doctype)
+    if meta.istable or meta.issingle or meta.is_virtual:
+        frappe.throw(_("Choose a non-virtual parent DocType"))
+
+
+def schema_for(doctype: str) -> dict:
+    meta = frappe.get_meta(doctype)
+    fields = {}
+    for field in meta.fields:
+        if not field.fieldname or field.fieldtype in {
+            "Section Break",
+            "Column Break",
+            "Tab Break",
+            "HTML",
+            "Button",
+            "Password",
+        }:
+            continue
+        info = {"label": field.label or field.fieldname, "fieldtype": field.fieldtype}
+        if field.fieldtype == "Table" and field.options:
+            child = frappe.get_meta(field.options)
+            info["children"] = {
+                f.fieldname: {"label": f.label or f.fieldname, "fieldtype": f.fieldtype}
+                for f in child.fields
+                if f.fieldname
+                and f.fieldtype
+                not in {"Section Break", "Column Break", "Tab Break", "HTML", "Button", "Password"}
+            }
+        fields[field.fieldname] = info
+    return fields
+
+
+def _job_for_current_user(job_name: str):
+    job = frappe.get_doc("Print Studio Job", job_name)
+    job.check_permission("read")
+    if job.created_by != frappe.session.user and "System Manager" not in frappe.get_roles():
+        frappe.throw(_("Not permitted"), frappe.PermissionError)
+    check_access(job.reference_doctype)
+    return job
+
+
+@frappe.whitelist()
+def get_schema(doctype: str) -> dict:
+    check_access(doctype)
+    return schema_for(doctype)
+
+
+@frappe.whitelist(methods=["POST"])
+def start_analysis(doctype: str, file_name: str, comments: str = "", consent: int = 0) -> str:
+    check_access(doctype)
+    settings = frappe.get_single("Print Studio Settings")
+    if settings.require_consent and not frappe.utils.cint(consent):
+        frappe.throw(
+            _("Please acknowledge that the file will be sent to the configured AI provider.")
+        )
+    if (
+        not settings.provider
+        or not settings.model_name
+        or not settings.get_password("api_key", raise_exception=False)
+    ):
+        frappe.throw(_("Configure an AI provider, model and API key in Print Studio Settings."))
+    if len(comments or "") > 4000:
+        frappe.throw(_("Comments are too long."))
+    file = frappe.get_doc("File", file_name)
+    file.check_permission("read")
+    if not file.is_private or file.owner != frappe.session.user:
+        frappe.throw(_("Upload your reference as a private file."), frappe.PermissionError)
+    max_bytes = int(settings.max_upload_size_mb or 10) * 1024 * 1024
+    if file.file_size and file.file_size > max_bytes:
+        frappe.throw(_("The reference file exceeds the upload limit."))
+    data = file.get_content()
+    if not isinstance(data, bytes):
+        frappe.throw(_("The reference file could not be read."))
+    from print_studio.extraction import extract_reference
+
+    try:
+        extract_reference(data, max_bytes, int(settings.max_pages or 5))
+    except ValueError as exc:
+        frappe.throw(_("Invalid reference file: {0}").format(str(exc)))
+    count = frappe.db.count("Print Studio Job", {"creation": [">=", nowdate()]})
+    if count >= int(settings.daily_job_cap or 50):
+        frappe.throw(_("The daily generation limit has been reached."))
+    job = frappe.get_doc(
+        {
+            "doctype": "Print Studio Job",
+            "reference_doctype": doctype,
+            "uploaded_file": file.file_url,
+            "comments": comments or "",
+            "status": "Queued",
+            "file_hash": hashlib.sha256(data).hexdigest(),
+            "created_by": frappe.session.user,
+            "consent_acknowledged": frappe.utils.cint(consent),
+            "provider": settings.provider,
+            "model": settings.model_name,
+        }
+    )
+    job.insert()
+    frappe.enqueue(
+        "print_studio.jobs.run_analysis",
+        job_name=job.name,
+        file_name=file.name,
+        queue="long",
+        timeout=600,
+        enqueue_after_commit=True,
+    )
+    return job.name
+
+
+@frappe.whitelist()
+def get_analysis(job_name: str) -> dict:
+    job = _job_for_current_user(job_name)
+    return {
+        "status": job.status,
+        "error": job.error_log,
+        "layout": json.loads(job.parsed_ir) if job.parsed_ir else None,
+        "html": job.generated_html,
+        "css": job.generated_css,
+        "print_format": job.linked_print_format,
+    }
+
+
+@frappe.whitelist(methods=["POST"])
+def save_layout(doctype: str, title: str, layout: str) -> str:
+    check_access(doctype)
+    if not title or len(title) > 80:
+        frappe.throw(_("Enter a title of at most 80 characters"))
+    try:
+        html, css = compile_layout(frappe.parse_json(layout), schema_for(doctype))
+    except (ValueError, TypeError):
+        frappe.throw(_("The layout contains invalid or unknown fields"))
+    frappe.get_jenv().parse(html)
+    base = f"{doctype} - {title.strip()}"
+    name = base
+    index = 2
+    while frappe.db.exists("Print Format", name):
+        name = f"{base} ({index})"
+        index += 1
+    doc = frappe.get_doc(
+        {
+            "doctype": "Print Format",
+            "name": name,
+            "print_format_for": "DocType",
+            "doc_type": doctype,
+            "standard": "No",
+            "custom_format": 1,
+            "print_format_type": "Jinja",
+            "html": html,
+            "css": css,
+        }
+    )
+    doc.insert()
+    return doc.name
+
+
+@frappe.whitelist(methods=["POST"])
+def apply_mapping_decisions(job_name: str, layout: str, decisions: str = "[]") -> dict:
+    """Persist reviewed data-only layout; model output never becomes executable template code."""
+    job = _job_for_current_user(job_name)
+    if job.status not in {"Needs Review", "Ready"}:
+        frappe.throw(_("This job is not ready for mapping review."))
+    try:
+        parsed_layout = frappe.parse_json(layout)
+        parsed_decisions = frappe.parse_json(decisions)
+        if not isinstance(parsed_decisions, list) or len(parsed_decisions) > 200:
+            raise ValueError
+        html, css = compile_layout(parsed_layout, schema_for(job.reference_doctype))
+        frappe.get_jenv().parse(html)
+    except (ValueError, TypeError):
+        frappe.throw(_("The mapping decisions contain an invalid field or layout."))
+    job.set("mapping_decisions", [])
+    for decision in parsed_decisions:
+        if not isinstance(decision, dict):
+            frappe.throw(_("Invalid mapping decision."))
+        element, action, field = (
+            decision.get("element"),
+            decision.get("action"),
+            decision.get("field"),
+        )
+        if (
+            not isinstance(element, str)
+            or len(element) > 140
+            or action not in {"Map", "Static Text", "Hide", "Blank"}
+        ):
+            frappe.throw(_("Invalid mapping decision."))
+        if action == "Map" and (
+            not isinstance(field, str) or field not in schema_for(job.reference_doctype)
+        ):
+            frappe.throw(_("Choose a field from the selected DocType."))
+        job.append(
+            "mapping_decisions",
+            {"detected_value": element, "expression": field or "", "decision": action},
+        )
+    job.update(
+        {
+            "parsed_ir": json.dumps(parsed_layout, ensure_ascii=False),
+            "generated_html": html,
+            "generated_css": css,
+            "status": "Ready",
+        }
+    )
+    job.save()
+    return {"html": html, "css": css}
+
+
+@frappe.whitelist(methods=["POST"])
+def save_job_as_print_format(job_name: str, title: str) -> str:
+    """Create a new custom Print Format; deliberately never updates an existing format."""
+    job = _job_for_current_user(job_name)
+    if job.status not in {"Needs Review", "Ready"} or not job.parsed_ir:
+        frappe.throw(_("Complete analysis and mapping review before saving."))
+    print_format = save_layout(job.reference_doctype, title, job.parsed_ir)
+    job.db_set("linked_print_format", print_format, commit=True)
+    return print_format
+
+
+@frappe.whitelist()
+def get_job_for_print_format(print_format: str) -> str | None:
+    if not frappe.has_permission("Print Format", "read", print_format):
+        frappe.throw(frappe._("Not permitted"), frappe.PermissionError)
+    return frappe.db.get_value("Print Studio Job", {"linked_print_format": print_format}, "name")
