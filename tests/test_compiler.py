@@ -35,6 +35,22 @@ class CompilerTest(unittest.TestCase):
         )
         self.assertNotIn("<script>", output)
 
+    def test_copies_have_no_trailing_page_break(self):
+        output, css = compile_layout(
+            {
+                "blocks": [{"type": "field", "field": "customer"}],
+                "copies": ["Original", "Duplicate"],
+            },
+            self.fields,
+        )
+        self.assertIn('{% if not loop.last %}<div class="ps-page-break"></div>{% endif %}', output)
+        self.assertIn("page-break-after: always", css)
+        with self.assertRaises(ValueError):
+            compile_layout(
+                {"blocks": [{"type": "field", "field": "customer"}], "copies": ["x"] * 11},
+                self.fields,
+            )
+
     def test_non_string_table_field_is_rejected(self):
         with self.assertRaises(ValueError):
             compile_layout(

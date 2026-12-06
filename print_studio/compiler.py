@@ -7,6 +7,7 @@ output is never treated as HTML, CSS, Jinja, or a Python expression.
 from __future__ import annotations
 
 import html
+import json
 import re
 
 IDENTIFIER = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -22,7 +23,26 @@ def compile_layout(layout: dict, fields: dict) -> tuple[str, str]:
     blocks = layout["blocks"]
     if not 1 <= len(blocks) <= 100:
         raise ValueError("Invalid number of blocks")
+    copies = layout.get("copies", [])
+    if (
+        not isinstance(copies, list)
+        or len(copies) > 10
+        or any(
+            not isinstance(label, str) or not label.strip() or len(label) > 100 for label in copies
+        )
+    ):
+        raise ValueError("Invalid copy labels")
     result = ["<!-- Print Studio layout -->"]
+    if copies:
+        # Escaping prevents a label from introducing Jinja delimiters or markup.
+        labels = [escape_text(label) for label in copies]
+        result.extend(
+            [
+                "{% set copies = " + json.dumps(labels, ensure_ascii=True) + " %}",
+                "{% for copy in copies %}",
+                '<div class="ps-copy-label">{{ copy }}</div>',
+            ]
+        )
     for block in blocks:
         if not isinstance(block, dict):
             raise ValueError("Invalid block")
@@ -70,9 +90,13 @@ def compile_layout(layout: dict, fields: dict) -> tuple[str, str]:
             result.append("</tr>{% endfor %}</tbody></table>")
         else:
             raise ValueError("Unknown block type")
+    if copies:
+        result.append('{% if not loop.last %}<div class="ps-page-break"></div>{% endif %}')
+        result.append("{% endfor %}")
     css = (
         "table { width: 100%; border-collapse: collapse; } "
         "th, td { border: 1px solid #333; padding: 4px; } "
-        "thead { display: table-header-group; } tr { page-break-inside: avoid; }"
+        "thead { display: table-header-group; } tr { page-break-inside: avoid; } "
+        ".ps-page-break { page-break-after: always; }"
     )
     return "\n".join(result), css

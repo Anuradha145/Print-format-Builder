@@ -8,7 +8,7 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
 		<h4>${__("3. Add instructions")}</h4><textarea class="form-control ps-comments" maxlength="4000" rows="4" placeholder="${__("For example: show HSN column; put logo top-left; use three copies.")}"></textarea>
 		<label class="checkbox"><input class="ps-consent-check" type="checkbox"> ${__("I understand that this reference will be sent to the configured AI provider.")}</label>
 		<button class="btn btn-primary ps-generate" disabled>${__("Generate")}</button><div class="ps-status" aria-live="polite"></div>
-		<div class="ps-review hide"><h4>${__("4. Review generated format")}</h4><p class="text-muted">${__("Review and edit the layout below. Remove sample values from labels and use document field names for dynamic values.")}</p><textarea class="form-control ps-layout" rows="18" spellcheck="false"></textarea><div class="ps-title"></div><button class="btn btn-primary ps-save">${__("Save as new Print Format")}</button></div>
+		<div class="ps-review hide"><h4>${__("4. Review generated format")}</h4><p class="text-muted">${__("Review and edit the layout below. Remove sample values from labels and use document field names for dynamic values.")}</p><textarea class="form-control ps-layout" rows="18" spellcheck="false"></textarea><label>${__("Copy labels (one per line; leave blank for a single copy)")}</label><textarea class="form-control ps-copies" rows="3"></textarea><div class="ps-title"></div><button class="btn btn-primary ps-save">${__("Save as new Print Format")}</button></div>
 	</div>`);
 	const panel = body.find(".ps-builder");
 	const doctype = frappe.ui.form.make_control({ parent: panel.find(".ps-doctype"), df: { fieldtype: "Link", fieldname: "doctype", label: __("DocType"), options: "DocType", reqd: 1 }, render_input: true });
@@ -36,6 +36,9 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
 	panel.find(".ps-save").on("click", async () => {
 		if (!title.get_value()) return frappe.msgprint(__("Enter a format title."));
 		try { layout = JSON.parse(panel.find(".ps-layout").val()); } catch (error) { return frappe.msgprint(__("The layout is not valid JSON. Correct it before saving.")); }
+		const copies = panel.find(".ps-copies").val().split("\n").map((value) => value.trim()).filter(Boolean);
+		if (copies.length > 10) return frappe.msgprint(__("Use at most 10 copies."));
+		if (copies.length) layout.copies = copies; else delete layout.copies;
 		await frappe.call({ method: "print_studio.api.apply_mapping_decisions", args: { job_name: jobName, layout: JSON.stringify(layout), decisions: "[]" }, freeze: true });
 		const result = await frappe.call({ method: "print_studio.api.save_job_as_print_format", args: { job_name: jobName, title: title.get_value() }, freeze: true });
 		frappe.set_route("Form", "Print Format", result.message);
