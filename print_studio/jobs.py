@@ -25,8 +25,8 @@ def set_stage(job, status: str) -> None:
     job.db_set("status", status, commit=True)
 
 
-def run_analysis(job_name: str, file_name: str) -> None:
-    job = frappe.get_doc("Print Studio Job", job_name)
+def run_analysis(studio_job: str, file_name: str) -> None:
+    job = frappe.get_doc("Print Studio Job", studio_job)
     try:
         settings = frappe.get_single("Print Studio Settings")
         set_stage(job, "Reading")

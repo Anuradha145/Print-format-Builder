@@ -125,7 +125,7 @@ def start_analysis(
     job.insert()
     frappe.enqueue(
         "print_studio.jobs.run_analysis",
-        job_name=job.name,
+        studio_job=job.name,
         file_name=file.name,
         queue="long",
         timeout=600,

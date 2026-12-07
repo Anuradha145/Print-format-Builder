@@ -92,6 +92,10 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
       const select = $('<select class="form-control"></select>').appendTo(row);
       const option = (value, label) =>
         $("<option></option>").val(value).text(label).appendTo(select);
+      if (mappings[index] && mappings[index].confidence !== "High") {
+        option("review", __("Review suggestion before saving"));
+        select.addClass("ps-needs-review");
+      }
       if (block.type === "table") {
         option("keep", __("Keep table: {0}", [block.field]));
       } else {
@@ -103,9 +107,12 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
         });
       }
       option("hide", __("Hide"));
-      if (block.type === "field") select.val(`field:${block.field}`);
+      if (block.type === "field" && !select.hasClass("ps-needs-review"))
+        select.val(`field:${block.field}`);
       select.on("change", () => {
         const value = select.val();
+        if (value === "review") return;
+        select.removeClass("ps-needs-review");
         if (value === "hide") block._hidden = true;
         else {
           delete block._hidden;
@@ -229,6 +236,10 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
   });
   panel.find(".ps-save").on("click", async () => {
     if (!title.get_value()) return frappe.msgprint(__("Enter a format title."));
+    if (panel.find(".ps-needs-review").length)
+      return frappe.msgprint(
+        __("Review each uncertain field suggestion before saving."),
+      );
     try {
       layout = JSON.parse(panel.find(".ps-layout").val());
     } catch (error) {

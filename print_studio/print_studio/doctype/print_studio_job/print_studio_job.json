@@ -2,7 +2,7 @@
   "doctype": "DocType",
   "name": "Print Studio Job",
   "module": "Print Studio",
-  "autoname": "format:PSJ-.#####",
+  "autoname": "format:PSJ-{#####}",
   "track_changes": 1,
   "field_order": [
     "reference_doctype",
