@@ -139,6 +139,7 @@ def get_analysis(job_name: str) -> dict:
     job = _job_for_current_user(job_name)
     return {
         "status": job.status,
+        "reference_doctype": job.reference_doctype,
         "error": job.error_log,
         "layout": json.loads(job.parsed_ir) if job.parsed_ir else None,
         "html": job.generated_html,

@@ -40,7 +40,7 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
 		<div class="ps-review hide"><h4>${__(
       "4. Review generated format",
     )}</h4><p class="text-muted">${__(
-      "Review and edit the layout below. Remove sample values from labels and use document field names for dynamic values.",
+      "Detected labels come from the reference. Choose the matching field from the selected DocType, or hide an element. Suggestions can be wrong.",
     )}</p><div class="ps-mappings"></div><details><summary>${__(
       "Advanced layout JSON",
     )}</summary><textarea class="form-control ps-layout" rows="18" spellcheck="false"></textarea></details><label>${__(
@@ -85,7 +85,11 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
       $("<label></label>")
         .text(
           mappings[index]
-            ? `${mappings[index].detected_value} — ${mappings[index].confidence}`
+            ? __("Detected: {0} | Suggested: {1} | Confidence: {2}", [
+                mappings[index].detected_value,
+                mappings[index].expression || __("None"),
+                mappings[index].confidence,
+              ])
             : __("Element {0}", [index + 1]),
         )
         .appendTo(row);
@@ -191,6 +195,7 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
     panel.find(".ps-cancel").addClass("hide");
     layout = result.layout;
     mappings = result.mappings || [];
+    jobDoctype = result.reference_doctype;
     schema = (
       await frappe.call({
         method: "print_studio.api.get_schema",
@@ -247,6 +252,16 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
         __("The layout is not valid JSON. Correct it before saving."),
       );
     }
+    const decisions = layout.blocks.map((block, index) => ({
+      element:
+        mappings[index]?.detected_value || __("Element {0}", [index + 1]),
+      action: block._hidden
+        ? "Hide"
+        : block.type === "field"
+          ? "Map"
+          : "Static Text",
+      field: block.type === "field" && !block._hidden ? block.field : "",
+    }));
     layout.blocks = layout.blocks.filter((block) => !block._hidden);
     const copies = panel
       .find(".ps-copies")
@@ -263,7 +278,7 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
       args: {
         job_name: jobName,
         layout: JSON.stringify(layout),
-        decisions: "[]",
+        decisions: JSON.stringify(decisions),
       },
       freeze: true,
     });
@@ -274,4 +289,9 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
     });
     frappe.set_route("Form", "Print Format", result.message);
   });
+  if (frappe.route_options && frappe.route_options.job) {
+    jobName = frappe.route_options.job;
+    frappe.route_options = null;
+    poll();
+  }
 };
