@@ -168,7 +168,9 @@ def cancel_analysis(job_name: str) -> None:
 
 
 @frappe.whitelist(methods=["POST"])
-def review_job_mappings(job_name: str, choices: str, modified: str) -> None:
+def review_job_mappings(
+    job_name: str, choices: str, modified: str, table_columns: str = "[]"
+) -> None:
     job = _job_for_current_user(job_name)
     job.check_permission("write")
     if job.status not in {"Needs Review", "Ready"} or job.provider != "Local":
@@ -178,8 +180,11 @@ def review_job_mappings(job_name: str, choices: str, modified: str) -> None:
     if str(job.modified) != modified:
         frappe.throw(_("This job changed. Reload it before applying mappings."))
     choices = frappe.parse_json(choices)
+    table_columns = frappe.parse_json(table_columns)
     if not isinstance(choices, list) or len(choices) != len(job.mapping_decisions):
         frappe.throw(_("Review every detected element."))
+    if not isinstance(table_columns, list) or len(table_columns) > 100:
+        frappe.throw(_("Invalid table columns."))
     by_name = {row.name: row for row in job.mapping_decisions}
     reviewed = []
     for choice in choices:
@@ -190,18 +195,39 @@ def review_job_mappings(job_name: str, choices: str, modified: str) -> None:
         if action not in {"Map", "Hide"}:
             frappe.throw(_("Choose a field or hide every detected element."))
         reviewed.append({"row": row, "decision": action, "expression": expression})
+    fields = schema_for(job.reference_doctype)
+    already_mapped = {item["expression"] for item in reviewed if item["decision"] == "Map"}
+    extra_columns = []
+    for expression in table_columns:
+        if not isinstance(expression, str) or expression.count(".") != 1:
+            frappe.throw(_("Choose valid table columns."))
+        table, column = expression.split(".")
+        info = fields.get(table, {})
+        if info.get("fieldtype") != "Table" or column not in info.get("children", {}):
+            frappe.throw(_("Choose valid table columns."))
+        if expression not in already_mapped:
+            extra_columns.append({"decision": "Map", "expression": expression})
+            already_mapped.add(expression)
     try:
         previous = json.loads(job.parsed_ir or "{}")
-        layout = layout_from_decisions(
-            reviewed, schema_for(job.reference_doctype), previous.get("copies")
-        )
-        html, css = compile_layout(layout, schema_for(job.reference_doctype))
+        layout = layout_from_decisions(reviewed + extra_columns, fields, previous.get("copies"))
+        html, css = compile_layout(layout, fields)
         frappe.get_jenv().parse(html)
     except (ValueError, TypeError):
         frappe.throw(_("Choose valid fields and include at least one mapped element."))
     for item in reviewed:
         item["row"].decision = item["decision"]
         item["row"].expression = item["expression"] if item["decision"] == "Map" else ""
+    for item in extra_columns:
+        table, column = item["expression"].split(".")
+        job.append(
+            "mapping_decisions",
+            {
+                "detected_value": fields[table]["children"][column]["label"],
+                "expression": item["expression"],
+                "decision": "Map",
+            },
+        )
     job.update(
         {
             "parsed_ir": json.dumps(layout, ensure_ascii=False),

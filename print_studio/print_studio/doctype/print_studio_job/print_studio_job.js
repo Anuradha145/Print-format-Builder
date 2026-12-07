@@ -52,6 +52,35 @@ frappe.ui.form.on("Print Studio Job", {
       if (frm.doc.status === "Ready")
         select.val(row.decision === "Hide" ? "__hide__" : row.expression);
     });
+    const tables = $('<div class="ps-table-columns"></div>').appendTo(review);
+    $("<h5></h5>").text(__("Add table columns")).appendTo(tables);
+    $('<p class="text-muted"></p>')
+      .text(
+        __(
+          "Choose columns from the table you want to print. These appear together in a repeating table, not as document fields.",
+        ),
+      )
+      .appendTo(tables);
+    Object.entries(fields).forEach(([name, info]) => {
+      if (
+        info.fieldtype !== "Table" ||
+        !Object.keys(info.children || {}).length
+      )
+        return;
+      const details = $("<details></details>").appendTo(tables);
+      $("<summary></summary>")
+        .text(`${info.label} (${name})`)
+        .appendTo(details);
+      Object.entries(info.children).forEach(([child, detail]) => {
+        const label = $(
+          '<label style="display:block; font-weight:normal"></label>',
+        ).appendTo(details);
+        $('<input type="checkbox" class="ps-column">')
+          .val(`${name}.${child}`)
+          .appendTo(label);
+        label.append(document.createTextNode(` ${detail.label} (${child})`));
+      });
+    });
     const button = $('<button type="button" class="btn btn-primary"></button>')
       .text(__("Apply mappings"))
       .appendTo(review);
@@ -77,6 +106,12 @@ frappe.ui.form.on("Print Studio Job", {
         args: {
           job_name: frm.doc.name,
           choices: JSON.stringify(choices),
+          table_columns: JSON.stringify(
+            review
+              .find(".ps-column:checked")
+              .toArray()
+              .map((input) => input.value),
+          ),
           modified: frm.doc.modified,
         },
         freeze: true,
