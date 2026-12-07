@@ -23,7 +23,18 @@ def match_label(label, fields):
         return None, "Low"
     scores = []
     for name, info in fields.items():
-        if info.get("fieldtype") in {"Table", "Table MultiSelect"}:
+        if info.get("fieldtype") == "Table":
+            for child_name, child in info.get("children", {}).items():
+                candidates = [
+                    normalize(child_name.replace("_", " ")),
+                    normalize(child.get("label") or child_name),
+                ]
+                score = max(
+                    SequenceMatcher(None, query, candidate).ratio() for candidate in candidates
+                )
+                scores.append((score, f"{name}.{child_name}"))
+            continue
+        if info.get("fieldtype") == "Table MultiSelect":
             continue
         candidates = [normalize(name.replace("_", " ")), normalize(info.get("label") or name)]
         score = max(SequenceMatcher(None, query, candidate).ratio() for candidate in candidates)
@@ -42,7 +53,7 @@ def suggest_layout(pages, fields):
         raise ValueError(
             "No selectable text found. Scanned PDFs and images need OCR, which is not available."
         )
-    blocks, decisions, seen = [], [], set()
+    blocks, decisions, seen, tables = [], [], set(), {}
     for line in text.splitlines():
         # Only consider a bounded label before a colon, or a short text-only line.
         label = line.split(":", 1)[0].strip()
@@ -51,7 +62,14 @@ def suggest_layout(pages, fields):
         field, confidence = match_label(label, fields)
         if field and field not in seen:
             seen.add(field)
-            blocks.append({"type": "field", "field": field})
+            if "." in field:
+                table, column = field.split(".", 1)
+                if table not in tables:
+                    tables[table] = {"type": "table", "field": table, "columns": []}
+                    blocks.append(tables[table])
+                tables[table]["columns"].append(column)
+            else:
+                blocks.append({"type": "field", "field": field})
             decisions.append(
                 {
                     "detected_value": label,

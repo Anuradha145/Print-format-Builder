@@ -193,6 +193,10 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
       );
     }
     panel.find(".ps-cancel").addClass("hide");
+    if (result.provider === "Local") {
+      frappe.set_route("Form", "Print Studio Job", jobName);
+      return;
+    }
     layout = result.layout;
     mappings = result.mappings || [];
     jobDoctype = result.reference_doctype;

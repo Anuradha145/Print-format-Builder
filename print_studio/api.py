@@ -8,6 +8,7 @@ from frappe import _
 from frappe.utils import nowdate
 
 from print_studio.compiler import compile_layout
+from print_studio.mapping_review import layout_from_decisions
 from print_studio.validation import validate_layout
 
 
@@ -140,6 +141,7 @@ def get_analysis(job_name: str) -> dict:
     return {
         "status": job.status,
         "reference_doctype": job.reference_doctype,
+        "provider": job.provider,
         "error": job.error_log,
         "layout": json.loads(job.parsed_ir) if job.parsed_ir else None,
         "html": job.generated_html,
@@ -163,6 +165,52 @@ def cancel_analysis(job_name: str) -> None:
     if status not in {"Queued", "Reading", "Analysing", "Mapping", "Building", "Validating"}:
         frappe.throw(_("This job can no longer be cancelled."))
     job.db_set("status", "Cancelled")
+
+
+@frappe.whitelist(methods=["POST"])
+def review_job_mappings(job_name: str, choices: str, modified: str) -> None:
+    job = _job_for_current_user(job_name)
+    job.check_permission("write")
+    if job.status not in {"Needs Review", "Ready"} or job.provider != "Local":
+        frappe.throw(_("This job is not ready for local mapping review."))
+    frappe.db.get_value("Print Studio Job", job.name, "name", for_update=True)
+    job.reload()
+    if str(job.modified) != modified:
+        frappe.throw(_("This job changed. Reload it before applying mappings."))
+    choices = frappe.parse_json(choices)
+    if not isinstance(choices, list) or len(choices) != len(job.mapping_decisions):
+        frappe.throw(_("Review every detected element."))
+    by_name = {row.name: row for row in job.mapping_decisions}
+    reviewed = []
+    for choice in choices:
+        if not isinstance(choice, dict) or choice.get("name") not in by_name:
+            frappe.throw(_("Invalid mapping selection."))
+        row = by_name.pop(choice["name"])
+        action, expression = choice.get("decision"), choice.get("expression", "")
+        if action not in {"Map", "Hide"}:
+            frappe.throw(_("Choose a field or hide every detected element."))
+        reviewed.append({"row": row, "decision": action, "expression": expression})
+    try:
+        previous = json.loads(job.parsed_ir or "{}")
+        layout = layout_from_decisions(
+            reviewed, schema_for(job.reference_doctype), previous.get("copies")
+        )
+        html, css = compile_layout(layout, schema_for(job.reference_doctype))
+        frappe.get_jenv().parse(html)
+    except (ValueError, TypeError):
+        frappe.throw(_("Choose valid fields and include at least one mapped element."))
+    for item in reviewed:
+        item["row"].decision = item["decision"]
+        item["row"].expression = item["expression"] if item["decision"] == "Map" else ""
+    job.update(
+        {
+            "parsed_ir": json.dumps(layout, ensure_ascii=False),
+            "generated_html": html,
+            "generated_css": css,
+            "status": "Ready",
+        }
+    )
+    job.save()
 
 
 @frappe.whitelist(methods=["POST"])
