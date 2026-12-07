@@ -289,9 +289,16 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
     });
     frappe.set_route("Form", "Print Format", result.message);
   });
-  if (frappe.route_options && frappe.route_options.job) {
-    jobName = frappe.route_options.job;
-    frappe.route_options = null;
+  wrapper.ps_open_job = (name) => {
+    jobName = name;
     poll();
+  };
+};
+
+frappe.pages["print-studio"].on_page_show = function (wrapper) {
+  if (frappe.route_options && frappe.route_options.job && wrapper.ps_open_job) {
+    const name = frappe.route_options.job;
+    frappe.route_options = null;
+    wrapper.ps_open_job(name);
   }
 };
