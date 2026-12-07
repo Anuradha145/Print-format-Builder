@@ -70,14 +70,18 @@ def get_schema(doctype: str) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-def start_analysis(doctype: str, file_name: str, comments: str = "", consent: int = 0) -> str:
+def start_analysis(
+    doctype: str, file_name: str, comments: str = "", consent: int = 0, mode: str = "local"
+) -> str:
     check_access(doctype)
     settings = frappe.get_single("Print Studio Settings")
-    if settings.require_consent and not frappe.utils.cint(consent):
+    if mode not in {"local", "ai"}:
+        frappe.throw(_("Invalid analysis mode."))
+    if mode == "ai" and settings.require_consent and not frappe.utils.cint(consent):
         frappe.throw(
             _("Please acknowledge that the file will be sent to the configured AI provider.")
         )
-    if (
+    if mode == "ai" and (
         not settings.provider
         or not settings.model_name
         or not settings.get_password("api_key", raise_exception=False)
@@ -114,8 +118,8 @@ def start_analysis(doctype: str, file_name: str, comments: str = "", consent: in
             "file_hash": hashlib.sha256(data).hexdigest(),
             "created_by": frappe.session.user,
             "consent_acknowledged": frappe.utils.cint(consent),
-            "provider": settings.provider,
-            "model": settings.model_name,
+            "provider": settings.provider if mode == "ai" else "Local",
+            "model": settings.model_name if mode == "ai" else "",
         }
     )
     job.insert()
@@ -140,6 +144,14 @@ def get_analysis(job_name: str) -> dict:
         "html": job.generated_html,
         "css": job.generated_css,
         "print_format": job.linked_print_format,
+        "mappings": [
+            {
+                "detected_value": row.detected_value,
+                "expression": row.expression,
+                "confidence": row.confidence,
+            }
+            for row in job.mapping_decisions
+        ],
     }
 
 

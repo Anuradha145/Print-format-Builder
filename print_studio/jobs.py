@@ -7,6 +7,7 @@ import frappe
 from print_studio.api import schema_for
 from print_studio.compiler import compile_layout
 from print_studio.extraction import extract_reference
+from print_studio.matching import suggest_layout
 from print_studio.providers import ProviderError, analyse
 from print_studio.validation import validate_layout
 
@@ -38,14 +39,18 @@ def run_analysis(job_name: str, file_name: str) -> None:
             int(settings.max_pages or 5),
         )
         set_stage(job, "Analysing")
-        layout = analyse(
-            job.provider,
-            settings.get_password("api_key"),
-            job.model,
-            pages,
-            schema_for(job.reference_doctype),
-            job.comments or "",
-        )
+        decisions = []
+        if job.provider == "Local":
+            layout, decisions = suggest_layout(pages, schema_for(job.reference_doctype))
+        else:
+            layout = analyse(
+                job.provider,
+                settings.get_password("api_key"),
+                job.model,
+                pages,
+                schema_for(job.reference_doctype),
+                job.comments or "",
+            )
         set_stage(job, "Validating")
         warnings = validate_layout(
             layout, schema_for(job.reference_doctype), "\n".join(page.text for page in pages)
@@ -65,8 +70,10 @@ def run_analysis(job_name: str, file_name: str) -> None:
                 "generated_css": css,
                 "extracted_text": "\n".join(page.text for page in pages)[:100000],
             },
-            commit=True,
+            commit=False,
         )
+        for decision in decisions:
+            job.append("mapping_decisions", decision)
         for warning in warnings:
             if warning.get("possible_data"):
                 job.append(
@@ -78,9 +85,10 @@ def run_analysis(job_name: str, file_name: str) -> None:
                     },
                 )
         job.save(ignore_permissions=True)
+        frappe.db.commit()
     except JobCancelled:
         return
-    except (ValueError, ProviderError):
+    except (ValueError, ProviderError) as exc:
         frappe.db.rollback()
         try:
             set_stage(job, "Failed")
@@ -89,7 +97,9 @@ def run_analysis(job_name: str, file_name: str) -> None:
         job.db_set(
             {
                 "status": "Failed",
-                "error_log": (
+                "error_log": str(exc)
+                if job.provider == "Local" and isinstance(exc, ValueError)
+                else (
                     "Could not analyse the reference. "
                     "Check the file and provider settings and try again."
                 ),

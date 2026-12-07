@@ -6,7 +6,16 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
   });
   const body = $(page.body);
   body.append(`<div class="ps-builder">
-		<div class="alert alert-info">${__(
+		<label>${__(
+      "Analysis method",
+    )}</label><select class="form-control ps-mode"><option value="local">${__(
+      "Local matching — no AI",
+    )}</option><option value="ai">${__(
+      "AI provider",
+    )}</option></select><p class="text-muted">${__(
+      "Local matching requires a PDF with selectable text. It suggests fields but does not recreate the original layout.",
+    )}</p>
+		<div class="alert alert-info ps-ai-notice hide">${__(
       "Your private reference and extracted text will be sent to the configured AI provider when you generate a format.",
     )}</div>
 		<h4>${__("1. Choose a DocType")}</h4><div class="ps-doctype"></div>
@@ -20,7 +29,7 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
     )}</h4><textarea class="form-control ps-comments" maxlength="4000" rows="4" placeholder="${__(
       "For example: show HSN column; put logo top-left; use three copies.",
     )}"></textarea>
-		<label class="checkbox"><input class="ps-consent-check" type="checkbox"> ${__(
+		<label class="checkbox ps-ai-notice hide"><input class="ps-consent-check" type="checkbox"> ${__(
       "I understand that this reference will be sent to the configured AI provider.",
     )}</label>
 		<button class="btn btn-primary ps-generate" disabled>${__(
@@ -62,14 +71,23 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
     },
     render_input: true,
   });
-  let uploadedFile, jobName, jobDoctype, layout, schema;
+  let uploadedFile,
+    jobName,
+    jobDoctype,
+    layout,
+    schema,
+    mappings = [];
   const renderMappings = () => {
     const container = panel.find(".ps-mappings").empty();
     layout.blocks.forEach((block, index) => {
       const original = { ...block };
       const row = $('<div class="form-group"></div>').appendTo(container);
       $("<label></label>")
-        .text(__("Element {0}", [index + 1]))
+        .text(
+          mappings[index]
+            ? `${mappings[index].detected_value} — ${mappings[index].confidence}`
+            : __("Element {0}", [index + 1]),
+        )
         .appendTo(row);
       const select = $('<select class="form-control"></select>').appendTo(row);
       const option = (value, label) =>
@@ -113,6 +131,13 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
     panel
       .find(".ps-generate")
       .prop("disabled", !(doctype.get_value() && uploadedFile));
+  panel
+    .find(".ps-mode")
+    .on("change", () =>
+      panel
+        .find(".ps-ai-notice")
+        .toggleClass("hide", panel.find(".ps-mode").val() !== "ai"),
+    );
   doctype.$input.on("change", canGenerate);
   panel.find(".ps-upload").on(
     "click",
@@ -158,6 +183,7 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
     }
     panel.find(".ps-cancel").addClass("hide");
     layout = result.layout;
+    mappings = result.mappings || [];
     schema = (
       await frappe.call({
         method: "print_studio.api.get_schema",
@@ -169,7 +195,10 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
     panel.find(".ps-review").removeClass("hide");
   };
   panel.find(".ps-generate").on("click", async () => {
-    if (!panel.find(".ps-consent-check").prop("checked"))
+    if (
+      panel.find(".ps-mode").val() === "ai" &&
+      !panel.find(".ps-consent-check").prop("checked")
+    )
       return frappe.msgprint(__("Please acknowledge the AI-provider notice."));
     setStatus(__("Queueing analysis…"));
     jobDoctype = doctype.get_value();
@@ -181,6 +210,7 @@ frappe.pages["print-studio"].on_page_load = function (wrapper) {
           file_name: uploadedFile,
           comments: panel.find(".ps-comments").val(),
           consent: 1,
+          mode: panel.find(".ps-mode").val(),
         },
         freeze: true,
       })
