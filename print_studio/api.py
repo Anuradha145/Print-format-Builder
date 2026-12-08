@@ -34,7 +34,11 @@ def check_access(doctype: str) -> None:
 def field_catalog(doctype: str) -> list[dict]:
     """Every printable field of the DocType, plus the fields of its child tables."""
     meta = frappe.get_meta(doctype)
-    catalog = [{"value": "name", "label": _("ID"), "fieldtype": "Data"}]
+    catalog = [
+        {"value": "name", "label": _("ID"), "fieldtype": "Data"},
+        {"value": "owner", "label": _("Created By"), "fieldtype": "Link"},
+        {"value": "modified_by", "label": _("Last Updated By"), "fieldtype": "Link"},
+    ]
     tables = []
     for df in meta.fields:
         if not df.fieldname or df.fieldtype in LAYOUT_TYPES:
@@ -191,12 +195,6 @@ def save_mappings(job_name: str, mappings: str, print_format_name: str = "") -> 
                 frappe.throw(
                     _("Row {0} ({1}): pick a field from the {2} table.").format(
                         row.idx, row.detected_label, table
-                    )
-                )
-            if row.kind == "Field" and option.get("table"):
-                frappe.throw(
-                    _("Row {0} ({1}): table fields can only be used in table columns.").format(
-                        row.idx, row.detected_label
                     )
                 )
         row.action = action

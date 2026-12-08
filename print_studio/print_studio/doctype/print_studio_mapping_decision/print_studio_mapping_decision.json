@@ -24,7 +24,7 @@
    "fieldname": "kind",
    "fieldtype": "Select",
    "label": "Type",
-   "options": "Field\nColumn",
+   "options": "Field\nColumn\nText",
    "read_only": 1,
    "in_list_view": 1,
    "columns": 1
@@ -35,7 +35,8 @@
    "label": "Label in File",
    "read_only": 1,
    "in_list_view": 1,
-   "columns": 2
+   "columns": 2,
+   "length": 140
   },
   {
    "fieldname": "sample_value",

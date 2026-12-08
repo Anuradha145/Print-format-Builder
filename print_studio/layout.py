@@ -56,7 +56,15 @@ def _phrases_from_words(words: list[dict], dividers: list[tuple] | None = None) 
             lines.append([word])
 
     phrases = []
+    styled_lines = []
     for line in lines:
+        # Bold labels and regular values are separate phrases, even when the
+        # PDF draws them on top of each other ("Challan No.:" / "DN-0001").
+        styles: dict = {}
+        for word in line:
+            styles.setdefault((bool(word.get("bold")), bool(word.get("italic"))), []).append(word)
+        styled_lines.extend(styles.values())
+    for line in styled_lines:
         line.sort(key=lambda w: w["x0"])
         current = [line[0]]
         for word in line[1:]:
@@ -239,9 +247,15 @@ def extract_page(data: bytes) -> dict:
         if not pdf.pages:
             raise ValueError("The PDF has no pages.")
         page = pdf.pages[0]
-        raw_words = page.extract_words(
-            x_tolerance=1.5, y_tolerance=2, keep_blank_chars=False, extra_attrs=["fontname", "size"]
-        )
+        try:
+            # tolerance relative to the font size, so small text is not broken into letters
+            raw_words = page.extract_words(
+                x_tolerance_ratio=0.22, y_tolerance=2, keep_blank_chars=False, extra_attrs=["fontname", "size"]
+            )
+        except TypeError:  # pdfplumber < 0.11
+            raw_words = page.extract_words(
+                x_tolerance=2, y_tolerance=2, keep_blank_chars=False, extra_attrs=["fontname", "size"]
+            )
         words = []
         colors = {}
         for char in page.chars:

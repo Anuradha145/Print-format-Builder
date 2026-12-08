@@ -262,15 +262,28 @@ class PrintFormatBuilder {
   render_mapping(job) {
     const parent = job.options.filter((o) => !o.table);
     const child = job.options.filter((o) => o.table && o.table === job.table);
+    const other_tables = job.options.filter((o) => o.table);
     const fmt = (o) => ({
-      label: `${o.label} (${o.value})`,
+      label: o.table ? `${o.table_label} › ${o.label} (${o.value})` : `${o.label} (${o.value})`,
       value: o.value,
     });
+    // Labels and loose text can use any field; table fields there print the first row.
+    const any_field = parent.map(fmt).concat(other_tables.map(fmt));
+    const column_fields = child.map(fmt);
+
+    const main = job.mappings.filter((m) => m.kind !== "Text" || m.sample_value);
+    const other = job.mappings.filter((m) => m.kind === "Text" && !m.sample_value);
+
+    const head = (first) => `<thead><tr>
+          <th style="width:80px">${__("Type")}</th><th>${__(first)}</th>
+          <th>${__("Sample Value")}</th><th style="width:90px">${__("Match")}</th>
+          <th style="width:170px">${__("Action")}</th><th style="width:300px">${__("Field")}</th>
+        </tr></thead>`;
 
     const $card = $(`<div class="pfb-card">
         <h4>${__("Field Mapping")}</h4>
         <div class="pfb-help">${__(
-          "Like Data Import: each label found in your file is matched to a field. Change the field if the match is wrong. Keep Original Text prints the text from the file as it is; Leave Blank prints nothing.",
+          "Like Data Import: each label found in your file is matched to a field. Change the field if the match is wrong. Keep Original Text prints the text from the file as it is; Leave Blank prints nothing. A table field chosen for a label prints the first row.",
         )}${
           job.table
             ? " " + __("Table columns come from the {0} table.", [`<b>${frappe.utils.escape_html(job.table)}</b>`])
@@ -279,19 +292,23 @@ class PrintFormatBuilder {
         <label class="checkbox"><input type="checkbox" class="pfb-only-review"> ${__(
           "Show only rows that need review",
         )}</label>
-        <table class="table table-bordered pfb-map-table"><thead><tr>
-          <th style="width:80px">${__("Type")}</th><th>${__("Label in File")}</th>
-          <th>${__("Sample Value")}</th><th style="width:90px">${__("Match")}</th>
-          <th style="width:170px">${__("Action")}</th><th style="width:280px">${__("Field")}</th>
-        </tr></thead><tbody></tbody></table>
+        <table class="table table-bordered pfb-map-table pfb-main">${head("Label in File")}<tbody></tbody></table>
+        <div class="pfb-other-wrap ${other.length ? "" : "hide"}">
+          <button class="btn btn-default btn-xs pfb-toggle-other">${__("Show other text in the file ({0})", [
+            other.length,
+          ])}</button>
+          <div class="pfb-help pfb-other-help hide" style="margin-top:8px">${__(
+            "Text without a label (company name, addresses, notes...). It is printed as it is unless you map it to a field.",
+          )}</div>
+          <table class="table table-bordered pfb-map-table pfb-other hide">${head("Text in File")}<tbody></tbody></table>
+        </div>
         <div class="row"><div class="col-sm-6 pfb-name"></div></div>
         <div class="pfb-actions"><button class="btn btn-primary btn-sm pfb-save">${__(
           job.print_format ? "Rebuild Print Format" : "Build Print Format",
         )}</button></div>
       </div>`).appendTo(this.$body);
 
-    const $tbody = $card.find("tbody");
-    this.rows = job.mappings.map((m) => {
+    const make_row = ($tbody, m) => {
       const $tr = $(`<tr data-confidence="${m.confidence}">
           <td>${__(m.kind)}</td>
           <td><b>${frappe.utils.escape_html(m.detected_label || "")}</b></td>
@@ -309,8 +326,9 @@ class PrintFormatBuilder {
         df: {
           fieldtype: "Autocomplete",
           fieldname: "target_field",
-          options: (m.kind === "Column" ? child : parent).map(fmt),
+          options: m.kind === "Column" ? column_fields : any_field,
           placeholder: __("Search field..."),
+          max_items: 500,
         },
         render_input: true,
       });
@@ -319,6 +337,14 @@ class PrintFormatBuilder {
       action.$input.on("change", toggle);
       toggle();
       return { name: m.name, action, field };
+    };
+
+    const $tbody = $card.find(".pfb-main tbody");
+    this.rows = main.map((m) => make_row($tbody, m));
+    const $other = $card.find(".pfb-other tbody");
+    this.rows = this.rows.concat(other.map((m) => make_row($other, m)));
+    $card.find(".pfb-toggle-other").on("click", () => {
+      $card.find(".pfb-other, .pfb-other-help").toggleClass("hide");
     });
 
     $card.find(".pfb-only-review").on("change", (e) => {
