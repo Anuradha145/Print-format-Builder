@@ -192,8 +192,14 @@ class PrintFormatBuilder {
       </div>`).appendTo(this.$body);
 
     if (job.status === "Queued" || job.status === "Processing") {
-      $(`<div class="pfb-card text-center"><p>${__("Reading the file and matching fields...")}</p>
-        <div class="text-muted">${__("This page refreshes by itself.")}</div></div>`).appendTo(this.$body);
+      const $wait = $(`<div class="pfb-card text-center"><p>${__("Reading the file and matching fields...")}</p>
+        <div class="text-muted">${__(
+          "This page refreshes by itself. If it stays here, check that the background worker is running (bench start), then click Run Again.",
+        )}</div>
+        <div class="pfb-actions" style="justify-content:center"><button class="btn btn-default btn-sm pfb-retry">${__(
+          "Run Again",
+        )}</button></div></div>`).appendTo(this.$body);
+      $wait.find(".pfb-retry").on("click", () => this.retry(job.name));
       this.poll = setTimeout(() => this.open_job(job.name), 3000);
       return;
     }
@@ -202,11 +208,25 @@ class PrintFormatBuilder {
         job.error || __("The job failed."),
       )}</div><div class="pfb-help">${__(
         "Tip: a PDF exported from Word/Excel/another ERP works best. Scanned images need Tesseract OCR installed on the server.",
-      )}</div></div>`).appendTo(this.$body);
+      )}</div><div class="pfb-actions"><button class="btn btn-default btn-sm pfb-retry">${__(
+        "Run Again",
+      )}</button></div></div>`)
+        .appendTo(this.$body)
+        .find(".pfb-retry")
+        .on("click", () => this.retry(job.name));
       return;
     }
     this.render_result(job);
     this.render_mapping(job);
+  }
+
+  retry(name) {
+    frappe.call({
+      method: "print_studio.api.retry_job",
+      args: { job_name: name },
+      freeze: true,
+      callback: () => this.open_job(name),
+    });
   }
 
   render_result(job) {
