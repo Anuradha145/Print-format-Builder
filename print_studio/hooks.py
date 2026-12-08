@@ -1,9 +1,15 @@
 app_name = "print_studio"
-app_title = "AI Print Studio"
-app_publisher = "AI Print Studio"
-app_description = "Safe, editable AI-assisted print format creation"
+app_title = "Print Format Builder"
+app_publisher = "FOSSERP"
+app_description = "Build Frappe print formats from a PDF or image of an existing format. No AI."
 app_email = "support@example.invalid"
 app_license = "MIT"
 
-# Retention is disabled until uploads are owned by jobs and shared-file deletion
-# is safe. The visual editor is not yet implemented.
+add_to_apps_screen = [
+    {
+        "name": "print_studio",
+        "logo": "/assets/frappe/images/frappe-framework-logo.svg",
+        "title": "Print Format Builder",
+        "route": "/app/print-studio",
+    }
+]

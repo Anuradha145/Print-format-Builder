@@ -1,118 +1,104 @@
+"""Background job: read the reference file, match fields, build the print format."""
+
 from __future__ import annotations
 
 import json
+import os
 
 import frappe
+from frappe import _
 
-from print_studio.api import schema_for
-from print_studio.compiler import compile_layout
-from print_studio.extraction import extract_reference
-from print_studio.matching import suggest_layout
-from print_studio.providers import ProviderError, analyse
-from print_studio.validation import validate_layout
+from print_studio.layout import extract_page
+from print_studio.matching import AUTO, analyse, parse_hints
+from print_studio.render import build
 
 
-class JobCancelled(Exception):
-    pass
-
-
-def set_stage(job, status: str) -> None:
-    """Lock the job so a cancellation cannot be overwritten by a later stage."""
-    current = frappe.db.get_value("Print Studio Job", job.name, "status", for_update=True)
-    if current == "Cancelled":
-        frappe.db.rollback()
-        raise JobCancelled
-    job.db_set("status", status, commit=True)
-
-
-def run_analysis(studio_job: str, file_name: str) -> None:
-    job = frappe.get_doc("Print Studio Job", studio_job)
+def process_job(job_name: str) -> None:
+    job = frappe.get_doc("Print Studio Job", job_name)
+    job.db_set("status", "Processing", commit=True)
+    _notify(job)
     try:
-        settings = frappe.get_single("Print Studio Settings")
-        set_stage(job, "Reading")
-        file = frappe.get_doc("File", file_name)
-        if not file.is_private or file.file_url != job.uploaded_file:
-            raise ValueError("Reference file is no longer available")
-        pages = extract_reference(
-            file.get_content(),
-            int(settings.max_upload_size_mb or 10) * 1024 * 1024,
-            int(settings.max_pages or 5),
-        )
-        set_stage(job, "Analysing")
-        decisions = []
-        if job.provider == "Local":
-            layout, decisions = suggest_layout(pages, schema_for(job.reference_doctype))
-        else:
-            layout = analyse(
-                job.provider,
-                settings.get_password("api_key"),
-                job.model,
-                pages,
-                schema_for(job.reference_doctype),
-                job.comments or "",
-            )
-        set_stage(job, "Validating")
-        warnings = validate_layout(
-            layout, schema_for(job.reference_doctype), "\n".join(page.text for page in pages)
-        )
-        html, css = compile_layout(layout, schema_for(job.reference_doctype))
-        frappe.get_jenv().parse(html)
-        set_stage(job, "Building")
-        current = frappe.db.get_value("Print Studio Job", job.name, "status", for_update=True)
-        if current == "Cancelled":
-            frappe.db.rollback()
-            raise JobCancelled
-        job.db_set(
-            {
-                "status": "Needs Review",
-                "parsed_ir": json.dumps(layout, ensure_ascii=False),
-                "generated_html": html,
-                "generated_css": css,
-                "extracted_text": "\n".join(page.text for page in pages)[:100000],
-            },
-            commit=False,
-        )
-        for decision in decisions:
-            job.append("mapping_decisions", decision)
-        for warning in warnings:
-            if warning.get("possible_data"):
-                job.append(
-                    "mapping_decisions",
-                    {
-                        "detected_value": "Static text at block " + str(warning["index"]),
-                        "confidence": "Low",
-                        "decision": "Static Text",
-                    },
+        from print_studio.api import field_catalog
+
+        file_name = frappe.db.get_value("File", {"file_url": job.reference_file}, "name")
+        if not file_name:
+            raise ValueError(_("The attached file was not found."))
+        content = frappe.get_doc("File", file_name).get_content()
+        if isinstance(content, str):
+            content = content.encode()
+        catalog = field_catalog(job.reference_doctype)
+        layout = extract_page(content)
+        layout, rows = analyse(layout, catalog, parse_hints(job.comments or "", catalog))
+        if not rows:
+            raise ValueError(
+                _("No labels matching {0} fields were found in the file.").format(
+                    job.reference_doctype
                 )
+            )
+        job.layout_json = json.dumps(layout)
+        job.set("mappings", rows)
+        if all(row["confidence"] == AUTO for row in rows):
+            build_print_format(job)
+            job.status = "Completed"
+        else:
+            job.status = "Needs Mapping"
+        job.error_log = ""
         job.save(ignore_permissions=True)
         frappe.db.commit()
-    except JobCancelled:
-        return
-    except (ValueError, ProviderError) as exc:
+    except Exception as exc:
         frappe.db.rollback()
-        try:
-            set_stage(job, "Failed")
-        except JobCancelled:
-            return
-        job.db_set(
-            {
-                "status": "Failed",
-                "error_log": str(exc)
-                if job.provider == "Local" and isinstance(exc, ValueError)
-                else (
-                    "Could not analyse the reference. "
-                    "Check the file and provider settings and try again."
-                ),
-            },
-            commit=True,
+        if not isinstance(exc, ValueError):
+            frappe.log_error(title="Print Format Builder", message=frappe.get_traceback())
+        message = str(exc) if isinstance(exc, ValueError) else _("Could not read the file: {0}").format(exc)
+        job.reload()
+        job.db_set({"status": "Failed", "error_log": message[:1000]}, commit=True)
+    _notify(job)
+
+
+def _notify(job) -> None:
+    frappe.publish_realtime(
+        "print_studio_job_update", {"job": job.name, "status": job.status}, user=job.owner
+    )
+
+
+def build_print_format(job) -> str:
+    """Create or update the Print Format for this job from its layout + mappings."""
+    from print_studio.api import field_catalog
+
+    catalog = field_catalog(job.reference_doctype)
+    rows = [row.as_dict() for row in job.mappings]
+    html, css = build(json.loads(job.layout_json), rows, catalog)
+    frappe.get_jenv().from_string(html)  # fail early on template errors
+
+    if job.print_format and frappe.db.exists("Print Format", job.print_format):
+        print_format = frappe.get_doc("Print Format", job.print_format)
+    else:
+        base = job.print_format_name or "{0} - {1}".format(
+            job.reference_doctype,
+            os.path.splitext(os.path.basename(job.reference_file or "Custom"))[0],
         )
-    except Exception:
-        frappe.db.rollback()
-        try:
-            set_stage(job, "Failed")
-        except JobCancelled:
-            return
-        job.db_set(
-            {"status": "Failed", "error_log": "The job could not be completed. Please try again."},
-            commit=True,
-        )
+        name, index = base[:120], 2
+        while frappe.db.exists("Print Format", name):
+            name = f"{base[:115]} ({index})"
+            index += 1
+        print_format = frappe.new_doc("Print Format")
+        print_format.name = name
+        print_format.__newname = name
+        print_format.doc_type = job.reference_doctype
+        print_format.module = frappe.get_meta(job.reference_doctype).module
+        print_format.standard = "No"
+    print_format.custom_format = 1
+    print_format.print_format_type = "Jinja"
+    print_format.disabled = 0
+    print_format.html = html
+    print_format.css = css
+    meta = frappe.get_meta("Print Format")
+    for field in ("margin_top", "margin_bottom", "margin_left", "margin_right"):
+        if meta.has_field(field):
+            print_format.set(field, 0)
+    if print_format.is_new():
+        print_format.insert(ignore_permissions=True)
+    else:
+        print_format.save(ignore_permissions=True)
+    job.print_format = print_format.name
+    return print_format.name

@@ -1,9 +1,18 @@
 {
-  "doctype": "Page",
-  "name": "print-studio",
-  "module": "Print Studio",
-  "page_name": "print-studio",
-  "title": "AI Print Studio",
-  "standard": "Yes",
-  "roles": [{ "role": "System Manager" }]
+ "content": null,
+ "creation": "2026-12-08 00:00:00",
+ "docstatus": 0,
+ "doctype": "Page",
+ "icon": "printer",
+ "modified": "2026-12-08 00:00:00",
+ "module": "Print Studio",
+ "name": "print-studio",
+ "owner": "Administrator",
+ "page_name": "print-studio",
+ "roles": [{"role": "System Manager"}],
+ "script": null,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "Print Format Builder"
 }

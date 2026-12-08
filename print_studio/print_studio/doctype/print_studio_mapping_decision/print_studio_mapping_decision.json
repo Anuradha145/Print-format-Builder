@@ -1,35 +1,90 @@
 {
-  "doctype": "DocType",
-  "name": "Print Studio Mapping Decision",
-  "module": "Print Studio",
-  "istable": 1,
-  "editable_grid": 1,
-  "fields": [
-    {
-      "fieldname": "detected_value",
-      "label": "Detected Value",
-      "fieldtype": "Data",
-      "in_list_view": 1
-    },
-    {
-      "fieldname": "expression",
-      "label": "Field Expression",
-      "fieldtype": "Data",
-      "in_list_view": 1
-    },
-    {
-      "fieldname": "confidence",
-      "label": "Confidence",
-      "fieldtype": "Select",
-      "options": "High\nMedium\nLow",
-      "in_list_view": 1
-    },
-    {
-      "fieldname": "decision",
-      "label": "Decision",
-      "fieldtype": "Select",
-      "options": "Map\nStatic Text\nHide\nBlank",
-      "in_list_view": 1
-    }
-  ]
+ "actions": [],
+ "creation": "2026-12-08 00:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "name": "Print Studio Mapping Decision",
+ "module": "Print Studio",
+ "istable": 1,
+ "editable_grid": 1,
+ "modified": "2026-12-08 00:00:00",
+ "owner": "Administrator",
+ "field_order": [
+  "kind",
+  "detected_label",
+  "sample_value",
+  "action",
+  "target_field",
+  "confidence",
+  "match_score",
+  "element_id"
+ ],
+ "fields": [
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Type",
+   "options": "Field\nColumn",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "detected_label",
+   "fieldtype": "Data",
+   "label": "Label in File",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "sample_value",
+   "fieldtype": "Data",
+   "label": "Sample Value",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "action",
+   "fieldtype": "Select",
+   "label": "Action",
+   "options": "Map to Field\nKeep Original Text\nLeave Blank",
+   "default": "Map to Field",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "target_field",
+   "fieldtype": "Data",
+   "label": "Field",
+   "in_list_view": 1,
+   "columns": 2,
+   "description": "Fieldname, e.g. customer_name or items.rate"
+  },
+  {
+   "fieldname": "confidence",
+   "fieldtype": "Select",
+   "label": "Match",
+   "options": "Auto\nReview\nUnmatched",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "match_score",
+   "fieldtype": "Percent",
+   "label": "Score",
+   "read_only": 1
+  },
+  {
+   "fieldname": "element_id",
+   "fieldtype": "Data",
+   "label": "Element",
+   "read_only": 1,
+   "hidden": 1
+  }
+ ],
+ "permissions": [],
+ "states": []
 }

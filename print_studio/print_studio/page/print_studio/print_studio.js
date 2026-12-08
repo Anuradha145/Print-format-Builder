@@ -1,308 +1,350 @@
 frappe.pages["print-studio"].on_page_load = function (wrapper) {
   const page = frappe.ui.make_app_page({
     parent: wrapper,
-    title: __("AI Print Studio"),
+    title: __("Print Format Builder"),
     single_column: true,
   });
-  const body = $(page.body);
-  body.append(`<div class="ps-builder">
-		<label>${__(
-      "Analysis method",
-    )}</label><select class="form-control ps-mode"><option value="local">${__(
-      "Local matching — no AI",
-    )}</option><option value="ai">${__(
-      "AI provider",
-    )}</option></select><p class="text-muted">${__(
-      "Local matching requires a PDF with selectable text. It suggests fields but does not recreate the original layout.",
-    )}</p>
-		<div class="alert alert-info ps-ai-notice hide">${__(
-      "Your private reference and extracted text will be sent to the configured AI provider when you generate a format.",
-    )}</div>
-		<h4>${__("1. Choose a DocType")}</h4><div class="ps-doctype"></div>
-		<h4>${__("2. Upload a reference")}</h4><p class="text-muted">${__(
-      "PDF, PNG, JPG, JPEG and WebP only. Word and Excel are not supported yet.",
-    )}</p><button class="btn btn-default ps-upload">${__(
-      "Choose reference file",
-    )}</button><span class="ps-file text-muted"></span>
-		<h4>${__(
-      "3. Add instructions",
-    )}</h4><textarea class="form-control ps-comments" maxlength="4000" rows="4" placeholder="${__(
-      "For example: show HSN column; put logo top-left; use three copies.",
-    )}"></textarea>
-		<label class="checkbox ps-ai-notice hide"><input class="ps-consent-check" type="checkbox"> ${__(
-      "I understand that this reference will be sent to the configured AI provider.",
-    )}</label>
-		<button class="btn btn-primary ps-generate" disabled>${__(
-      "Generate",
-    )}</button> <button class="btn btn-default ps-cancel hide">${__(
-      "Cancel",
-    )}</button><div class="ps-status" aria-live="polite"></div>
-		<div class="ps-review hide"><h4>${__(
-      "4. Review generated format",
-    )}</h4><p class="text-muted">${__(
-      "Detected labels come from the reference. Choose the matching field from the selected DocType, or hide an element. Suggestions can be wrong.",
-    )}</p><div class="ps-mappings"></div><details><summary>${__(
-      "Advanced layout JSON",
-    )}</summary><textarea class="form-control ps-layout" rows="18" spellcheck="false"></textarea></details><label>${__(
-      "Copy labels (one per line; leave blank for a single copy)",
-    )}</label><textarea class="form-control ps-copies" rows="3"></textarea><div class="ps-title"></div><button class="btn btn-primary ps-save">${__(
-      "Save as new Print Format",
-    )}</button></div>
-	</div>`);
-  const panel = body.find(".ps-builder");
-  const doctype = frappe.ui.form.make_control({
-    parent: panel.find(".ps-doctype"),
-    df: {
-      fieldtype: "Link",
-      fieldname: "doctype",
-      label: __("DocType"),
-      options: "DocType",
-      reqd: 1,
-    },
-    render_input: true,
-  });
-  const title = frappe.ui.form.make_control({
-    parent: panel.find(".ps-title"),
-    df: {
-      fieldtype: "Data",
-      fieldname: "title",
-      label: __("Format title"),
-      reqd: 1,
-    },
-    render_input: true,
-  });
-  let uploadedFile,
-    jobName,
-    jobDoctype,
-    layout,
-    schema,
-    mappings = [];
-  const renderMappings = () => {
-    const container = panel.find(".ps-mappings").empty();
-    layout.blocks.forEach((block, index) => {
-      const original = { ...block };
-      const row = $('<div class="form-group"></div>').appendTo(container);
-      $("<label></label>")
-        .text(
-          mappings[index]
-            ? __("Detected: {0} | Suggested: {1} | Confidence: {2}", [
-                mappings[index].detected_value,
-                mappings[index].expression || __("None"),
-                mappings[index].confidence,
-              ])
-            : __("Element {0}", [index + 1]),
-        )
-        .appendTo(row);
-      const select = $('<select class="form-control"></select>').appendTo(row);
-      const option = (value, label) =>
-        $("<option></option>").val(value).text(label).appendTo(select);
-      if (mappings[index] && mappings[index].confidence !== "High") {
-        option("review", __("Review suggestion before saving"));
-        select.addClass("ps-needs-review");
-      }
-      if (block.type === "table") {
-        option("keep", __("Keep table: {0}", [block.field]));
-      } else {
-        if (block.type === "label")
-          option("keep", __("Keep label: {0}", [block.text]));
-        Object.entries(schema).forEach(([name, info]) => {
-          if (info.fieldtype !== "Table")
-            option(`field:${name}`, `${info.label} (${name})`);
-        });
-      }
-      option("hide", __("Hide"));
-      if (block.type === "field" && !select.hasClass("ps-needs-review"))
-        select.val(`field:${block.field}`);
-      select.on("change", () => {
-        const value = select.val();
-        if (value === "review") return;
-        select.removeClass("ps-needs-review");
-        if (value === "hide") block._hidden = true;
-        else {
-          delete block._hidden;
-          if (value === "keep") {
-            Object.keys(block).forEach((key) => delete block[key]);
-            Object.assign(block, original);
-          }
-          if (value.startsWith("field:")) {
-            delete block.text;
-            block.type = "field";
-            block.field = value.slice(6);
-          }
-        }
-        panel.find(".ps-layout").val(JSON.stringify(layout, null, 2));
-      });
-    });
-  };
-  const setStatus = (message, kind = "text-muted") =>
-    panel
-      .find(".ps-status")
-      .html(`<p class="${kind}">${frappe.utils.escape_html(message)}</p>`);
-  const canGenerate = () =>
-    panel
-      .find(".ps-generate")
-      .prop("disabled", !(doctype.get_value() && uploadedFile));
-  panel
-    .find(".ps-mode")
-    .on("change", () =>
-      panel
-        .find(".ps-ai-notice")
-        .toggleClass("hide", panel.find(".ps-mode").val() !== "ai"),
-    );
-  doctype.$input.on("change", canGenerate);
-  panel.find(".ps-upload").on(
-    "click",
-    () =>
-      new frappe.ui.FileUploader({
-        folder: "Home/Attachments",
-        is_private: 1,
-        restrictions: {
-          allowed_file_types: [".pdf", ".png", ".jpg", ".jpeg", ".webp"],
-        },
-        on_success(file) {
-          uploadedFile = file.name;
-          panel.find(".ps-file").text(` ${file.file_name}`);
-          canGenerate();
-        },
-      }),
-  );
-  const poll = async () => {
-    const result = (
-      await frappe.call({
-        method: "print_studio.api.get_analysis",
-        args: { job_name: jobName },
-      })
-    ).message;
-    setStatus(__("Status: {0}", [result.status]));
-    if (
-      [
-        "Queued",
-        "Reading",
-        "Analysing",
-        "Mapping",
-        "Building",
-        "Validating",
-      ].includes(result.status)
-    )
-      return setTimeout(poll, 1500);
-    if (result.status === "Failed" || result.status === "Cancelled") {
-      panel.find(".ps-cancel").addClass("hide");
-      return setStatus(
-        result.error || __("Generation did not complete."),
-        "text-danger",
-      );
-    }
-    panel.find(".ps-cancel").addClass("hide");
-    if (result.provider === "Local") {
-      frappe.set_route("Form", "Print Studio Job", jobName);
-      return;
-    }
-    layout = result.layout;
-    mappings = result.mappings || [];
-    jobDoctype = result.reference_doctype;
-    schema = (
-      await frappe.call({
-        method: "print_studio.api.get_schema",
-        args: { doctype: jobDoctype },
-      })
-    ).message;
-    panel.find(".ps-layout").val(JSON.stringify(layout, null, 2));
-    renderMappings();
-    panel.find(".ps-review").removeClass("hide");
-  };
-  panel.find(".ps-generate").on("click", async () => {
-    if (
-      panel.find(".ps-mode").val() === "ai" &&
-      !panel.find(".ps-consent-check").prop("checked")
-    )
-      return frappe.msgprint(__("Please acknowledge the AI-provider notice."));
-    setStatus(__("Queueing analysis…"));
-    jobDoctype = doctype.get_value();
-    jobName = (
-      await frappe.call({
-        method: "print_studio.api.start_analysis",
-        args: {
-          doctype: jobDoctype,
-          file_name: uploadedFile,
-          comments: panel.find(".ps-comments").val(),
-          consent: 1,
-          mode: panel.find(".ps-mode").val(),
-        },
-        freeze: true,
-      })
-    ).message;
-    panel.find(".ps-cancel").removeClass("hide");
-    poll();
-  });
-  panel.find(".ps-cancel").on("click", async () => {
-    await frappe.call({
-      method: "print_studio.api.cancel_analysis",
-      args: { job_name: jobName },
-      freeze: true,
-    });
-    panel.find(".ps-cancel").addClass("hide");
-    setStatus(__("Cancelled"));
-  });
-  panel.find(".ps-save").on("click", async () => {
-    if (!title.get_value()) return frappe.msgprint(__("Enter a format title."));
-    if (panel.find(".ps-needs-review").length)
-      return frappe.msgprint(
-        __("Review each uncertain field suggestion before saving."),
-      );
-    try {
-      layout = JSON.parse(panel.find(".ps-layout").val());
-    } catch (error) {
-      return frappe.msgprint(
-        __("The layout is not valid JSON. Correct it before saving."),
-      );
-    }
-    const decisions = layout.blocks.map((block, index) => ({
-      element:
-        mappings[index]?.detected_value || __("Element {0}", [index + 1]),
-      action: block._hidden
-        ? "Hide"
-        : block.type === "field"
-          ? "Map"
-          : "Static Text",
-      field: block.type === "field" && !block._hidden ? block.field : "",
-    }));
-    layout.blocks = layout.blocks.filter((block) => !block._hidden);
-    const copies = panel
-      .find(".ps-copies")
-      .val()
-      .split("\n")
-      .map((value) => value.trim())
-      .filter(Boolean);
-    if (copies.length > 10)
-      return frappe.msgprint(__("Use at most 10 copies."));
-    if (copies.length) layout.copies = copies;
-    else delete layout.copies;
-    await frappe.call({
-      method: "print_studio.api.apply_mapping_decisions",
-      args: {
-        job_name: jobName,
-        layout: JSON.stringify(layout),
-        decisions: JSON.stringify(decisions),
-      },
-      freeze: true,
-    });
-    const result = await frappe.call({
-      method: "print_studio.api.save_job_as_print_format",
-      args: { job_name: jobName, title: title.get_value() },
-      freeze: true,
-    });
-    frappe.set_route("Form", "Print Format", result.message);
-  });
-  wrapper.ps_open_job = (name) => {
-    jobName = name;
-    poll();
-  };
+  wrapper.builder = new PrintFormatBuilder(page, wrapper);
 };
 
 frappe.pages["print-studio"].on_page_show = function (wrapper) {
-  if (frappe.route_options && frappe.route_options.job && wrapper.ps_open_job) {
-    const name = frappe.route_options.job;
-    frappe.route_options = null;
-    wrapper.ps_open_job(name);
-  }
+  const job = frappe.route_options && frappe.route_options.job;
+  frappe.route_options = null;
+  if (job) wrapper.builder.open_job(job);
+  else if (!wrapper.builder.job) wrapper.builder.show_home();
 };
+
+const ACTIONS = ["Map to Field", "Keep Original Text", "Leave Blank"];
+const BADGE = { Auto: "green", Review: "orange", Unmatched: "red" };
+const STATUS = {
+  Queued: "gray",
+  Processing: "blue",
+  "Needs Mapping": "orange",
+  Completed: "green",
+  Failed: "red",
+};
+
+class PrintFormatBuilder {
+  constructor(page, wrapper) {
+    this.page = page;
+    this.wrapper = wrapper;
+    this.$body = $('<div class="pfb-builder"></div>').appendTo(page.body);
+    this.poll = null;
+    frappe.realtime.on("print_studio_job_update", (data) => {
+      if (this.job && data.job === this.job) this.open_job(this.job);
+    });
+    this.add_styles();
+  }
+
+  add_styles() {
+    if ($("#pfb-styles").length) return;
+    $(`<style id="pfb-styles">
+      .pfb-builder { max-width: 1100px; margin: 0 auto; padding: 15px 0 40px; }
+      .pfb-card { border: 1px solid var(--border-color); border-radius: var(--border-radius-md);
+        padding: 20px; margin-bottom: 20px; background: var(--card-bg); }
+      .pfb-card h4 { margin: 0 0 4px; }
+      .pfb-help { color: var(--text-muted); margin-bottom: 15px; }
+      .pfb-map-table td { vertical-align: middle !important; }
+      .pfb-map-table .frappe-control { margin-bottom: 0; }
+      .pfb-map-table .control-label { display: none; }
+      .pfb-sample { color: var(--text-muted); max-width: 220px; overflow: hidden;
+        text-overflow: ellipsis; white-space: nowrap; }
+      .pfb-jobs tr { cursor: pointer; }
+      .pfb-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 15px; }
+    </style>`).appendTo("head");
+  }
+
+  stop_polling() {
+    if (this.poll) clearTimeout(this.poll);
+    this.poll = null;
+  }
+
+  // ---------- home: new job + recent jobs ----------
+  show_home() {
+    this.stop_polling();
+    this.job = null;
+    this.page.set_title(__("Print Format Builder"));
+    this.page.clear_primary_action();
+    this.$body.empty();
+
+    const $new = $(`<div class="pfb-card">
+        <h4>${__("New Print Format")}</h4>
+        <div class="pfb-help">${__(
+          "Pick the DocType, attach the format you want to copy (PDF works best, PNG/JPEG scans need Tesseract on the server) and click Build. The file is read in a background job. Labels are matched to fields automatically; anything unclear is shown for you to map.",
+        )}</div>
+        <div class="pfb-form"></div>
+        <div class="pfb-actions"><button class="btn btn-primary btn-sm pfb-build">${__(
+          "Build Print Format",
+        )}</button></div>
+      </div>`).appendTo(this.$body);
+
+    this.form = new frappe.ui.FieldGroup({
+      parent: $new.find(".pfb-form"),
+      fields: [
+        {
+          fieldtype: "Link",
+          fieldname: "doctype",
+          label: __("DocType"),
+          options: "DocType",
+          reqd: 1,
+          get_query: () => ({ filters: { istable: 0, issingle: 0 } }),
+          description: __("For example Sales Order, Sales Invoice, Delivery Note"),
+        },
+        {
+          fieldtype: "Attach",
+          fieldname: "file_url",
+          label: __("Reference Format (PDF / Image)"),
+          reqd: 1,
+        },
+        { fieldtype: "Column Break" },
+        {
+          fieldtype: "Data",
+          fieldname: "print_format_name",
+          label: __("Print Format Name"),
+          description: __("Optional"),
+        },
+        {
+          fieldtype: "Small Text",
+          fieldname: "comments",
+          label: __("Custom Comments"),
+          description: __(
+            "Optional notes. Lines like <code>Ref No = name</code>, <code>Price = items.rate</code>, <code>Bank Details = text</code> or <code>Remarks = blank</code> force that mapping.",
+          ),
+        },
+      ],
+      body: $new.find(".pfb-form"),
+    });
+    this.form.make();
+
+    $new.find(".pfb-build").on("click", () => {
+      const values = this.form.get_values();
+      if (!values) return;
+      frappe.call({
+        method: "print_studio.api.create_job",
+        args: values,
+        freeze: true,
+        freeze_message: __("Creating job..."),
+        callback: (r) => r.message && this.open_job(r.message),
+      });
+    });
+
+    const $jobs = $(`<div class="pfb-card">
+        <h4>${__("Recent Jobs")}</h4>
+        <div class="pfb-help"><a href="/app/print-studio-job">${__("See all jobs")}</a></div>
+        <div class="pfb-job-list text-muted">${__("Loading...")}</div>
+      </div>`).appendTo(this.$body);
+
+    frappe.db
+      .get_list("Print Studio Job", {
+        fields: ["name", "reference_doctype", "status", "print_format", "modified"],
+        order_by: "modified desc",
+        limit: 15,
+      })
+      .then((jobs) => {
+        if (!jobs.length) {
+          $jobs.find(".pfb-job-list").text(__("No jobs yet."));
+          return;
+        }
+        const rows = jobs
+          .map(
+            (j) => `<tr data-job="${frappe.utils.escape_html(j.name)}">
+              <td>${frappe.utils.escape_html(j.name)}</td>
+              <td>${frappe.utils.escape_html(j.reference_doctype || "")}</td>
+              <td><span class="indicator-pill ${STATUS[j.status] || "gray"}">${__(j.status)}</span></td>
+              <td>${frappe.utils.escape_html(j.print_format || "")}</td>
+              <td>${frappe.datetime.comment_when(j.modified)}</td></tr>`,
+          )
+          .join("");
+        $jobs.find(".pfb-job-list").removeClass("text-muted").html(`
+          <table class="table table-hover pfb-jobs"><thead><tr>
+            <th>${__("Job")}</th><th>${__("DocType")}</th><th>${__("Status")}</th>
+            <th>${__("Print Format")}</th><th>${__("Updated")}</th></tr></thead>
+          <tbody>${rows}</tbody></table>`);
+        $jobs.find("tr[data-job]").on("click", (e) => this.open_job($(e.currentTarget).data("job")));
+      });
+  }
+
+  // ---------- job view ----------
+  open_job(name) {
+    this.stop_polling();
+    this.job = name;
+    frappe.call({
+      method: "print_studio.api.get_job",
+      args: { job_name: name },
+      callback: (r) => r.message && this.render_job(r.message),
+    });
+  }
+
+  render_job(job) {
+    this.data = job;
+    this.page.set_title(__("Print Format Builder") + " · " + job.name);
+    this.page.set_indicator(__(job.status), STATUS[job.status] || "gray");
+    this.page.clear_primary_action();
+    this.page.set_secondary_action(__("New"), () => this.show_home());
+    this.$body.empty();
+
+    const file = frappe.utils.escape_html(job.reference_file || "");
+    $(`<div class="pfb-card">
+        <h4>${frappe.utils.escape_html(job.reference_doctype)}</h4>
+        <div class="pfb-help">${__("Reference")}: <a href="${file}" target="_blank">${file}</a>
+        · <a href="/app/print-studio-job/${encodeURIComponent(job.name)}">${__("Open job")}</a></div>
+        ${job.comments ? `<div class="pfb-help">${__("Comments")}: ${frappe.utils.escape_html(job.comments)}</div>` : ""}
+      </div>`).appendTo(this.$body);
+
+    if (job.status === "Queued" || job.status === "Processing") {
+      $(`<div class="pfb-card text-center"><p>${__("Reading the file and matching fields...")}</p>
+        <div class="text-muted">${__("This page refreshes by itself.")}</div></div>`).appendTo(this.$body);
+      this.poll = setTimeout(() => this.open_job(job.name), 3000);
+      return;
+    }
+    if (job.status === "Failed") {
+      $(`<div class="pfb-card"><div class="alert alert-danger">${frappe.utils.escape_html(
+        job.error || __("The job failed."),
+      )}</div><div class="pfb-help">${__(
+        "Tip: a PDF exported from Word/Excel/another ERP works best. Scanned images need Tesseract OCR installed on the server.",
+      )}</div></div>`).appendTo(this.$body);
+      return;
+    }
+    this.render_result(job);
+    this.render_mapping(job);
+  }
+
+  render_result(job) {
+    if (!job.print_format) {
+      $(`<div class="alert alert-warning">${__(
+        "Some labels could not be matched with confidence. Check the rows marked Review / Unmatched below, then click Build Print Format.",
+      )}</div>`).appendTo(this.$body);
+      return;
+    }
+    const pf = encodeURIComponent(job.print_format);
+    const $done = $(`<div class="pfb-card">
+        <h4>${__("Print Format ready")}: ${frappe.utils.escape_html(job.print_format)}</h4>
+        <div class="pfb-actions">
+          <a class="btn btn-default btn-sm" href="/app/print-format/${pf}">${__("Open Print Format")}</a>
+        </div></div>`).appendTo(this.$body);
+    if (job.preview_name) {
+      const url =
+        `/printview?doctype=${encodeURIComponent(job.reference_doctype)}` +
+        `&name=${encodeURIComponent(job.preview_name)}&format=${pf}&no_letterhead=1&trigger_print=0`;
+      $done.find(".pfb-actions").append(
+        `<a class="btn btn-default btn-sm" target="_blank" href="${url}">${__("Preview with")} ${frappe.utils.escape_html(job.preview_name)}</a>`,
+      );
+      $done
+        .find(".pfb-actions")
+        .append(
+          `<a class="btn btn-default btn-sm" target="_blank" href="/api/method/frappe.utils.print_format.download_pdf?doctype=${encodeURIComponent(
+            job.reference_doctype,
+          )}&name=${encodeURIComponent(job.preview_name)}&format=${pf}&no_letterhead=1">${__("PDF")}</a>`,
+        );
+    }
+  }
+
+  render_mapping(job) {
+    const parent = job.options.filter((o) => !o.table);
+    const child = job.options.filter((o) => o.table && o.table === job.table);
+    const fmt = (o) => ({
+      label: `${o.label} (${o.value})`,
+      value: o.value,
+    });
+
+    const $card = $(`<div class="pfb-card">
+        <h4>${__("Field Mapping")}</h4>
+        <div class="pfb-help">${__(
+          "Like Data Import: each label found in your file is matched to a field. Change the field if the match is wrong. Keep Original Text prints the text from the file as it is; Leave Blank prints nothing.",
+        )}${
+          job.table
+            ? " " + __("Table columns come from the {0} table.", [`<b>${frappe.utils.escape_html(job.table)}</b>`])
+            : ""
+        }</div>
+        <label class="checkbox"><input type="checkbox" class="pfb-only-review"> ${__(
+          "Show only rows that need review",
+        )}</label>
+        <table class="table table-bordered pfb-map-table"><thead><tr>
+          <th style="width:80px">${__("Type")}</th><th>${__("Label in File")}</th>
+          <th>${__("Sample Value")}</th><th style="width:90px">${__("Match")}</th>
+          <th style="width:170px">${__("Action")}</th><th style="width:280px">${__("Field")}</th>
+        </tr></thead><tbody></tbody></table>
+        <div class="row"><div class="col-sm-6 pfb-name"></div></div>
+        <div class="pfb-actions"><button class="btn btn-primary btn-sm pfb-save">${__(
+          job.print_format ? "Rebuild Print Format" : "Build Print Format",
+        )}</button></div>
+      </div>`).appendTo(this.$body);
+
+    const $tbody = $card.find("tbody");
+    this.rows = job.mappings.map((m) => {
+      const $tr = $(`<tr data-confidence="${m.confidence}">
+          <td>${__(m.kind)}</td>
+          <td><b>${frappe.utils.escape_html(m.detected_label || "")}</b></td>
+          <td><div class="pfb-sample" title="${frappe.utils.escape_html(m.sample_value || "")}">${frappe.utils.escape_html(m.sample_value || "")}</div></td>
+          <td><span class="indicator-pill ${BADGE[m.confidence] || "gray"}" title="${m.match_score || 0}%">${__(m.confidence)}</span></td>
+          <td class="pfb-action"></td><td class="pfb-field"></td></tr>`).appendTo($tbody);
+      const action = frappe.ui.form.make_control({
+        parent: $tr.find(".pfb-action"),
+        df: { fieldtype: "Select", fieldname: "action", options: ACTIONS.join("\n") },
+        render_input: true,
+      });
+      action.set_value(m.action || ACTIONS[0]);
+      const field = frappe.ui.form.make_control({
+        parent: $tr.find(".pfb-field"),
+        df: {
+          fieldtype: "Autocomplete",
+          fieldname: "target_field",
+          options: (m.kind === "Column" ? child : parent).map(fmt),
+          placeholder: __("Search field..."),
+        },
+        render_input: true,
+      });
+      field.set_value(m.target_field || "");
+      const toggle = () => field.$wrapper.toggle(action.get_value() === ACTIONS[0]);
+      action.$input.on("change", toggle);
+      toggle();
+      return { name: m.name, action, field };
+    });
+
+    $card.find(".pfb-only-review").on("change", (e) => {
+      const only = $(e.currentTarget).is(":checked");
+      $tbody.find("tr").each((_, tr) => {
+        $(tr).toggle(!only || $(tr).data("confidence") !== "Auto");
+      });
+    });
+
+    const name = frappe.ui.form.make_control({
+      parent: $card.find(".pfb-name"),
+      df: { fieldtype: "Data", fieldname: "print_format_name", label: __("Print Format Name") },
+      render_input: true,
+    });
+    name.set_value(job.print_format || job.print_format_name || "");
+    if (job.print_format) {
+      name.df.read_only = 1;
+      name.refresh();
+    }
+
+    $card.find(".pfb-save").on("click", () => {
+      const mappings = this.rows.map((r) => ({
+        name: r.name,
+        action: r.action.get_value(),
+        target_field: r.field.get_value(),
+      }));
+      const missing = mappings.find((m) => m.action === ACTIONS[0] && !m.target_field);
+      if (missing) {
+        frappe.msgprint(__("Choose a field for every row set to Map to Field, or change its action."));
+        return;
+      }
+      frappe.call({
+        method: "print_studio.api.save_mappings",
+        args: {
+          job_name: job.name,
+          mappings: JSON.stringify(mappings),
+          print_format_name: name.get_value() || "",
+        },
+        freeze: true,
+        freeze_message: __("Building print format..."),
+        callback: (r) => {
+          if (!r.message) return;
+          frappe.show_alert({ message: __("Print Format {0} saved", [r.message]), indicator: "green" });
+          this.open_job(job.name);
+        },
+      });
+    });
+  }
+}
