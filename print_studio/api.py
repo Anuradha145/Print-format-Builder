@@ -102,6 +102,18 @@ def create_job(doctype: str, file_url: str, comments: str = "", print_format_nam
     return job.name
 
 
+@frappe.whitelist(methods=["POST"])
+def retry_job(job_name: str) -> None:
+    """Read the file again (e.g. after the worker was down or the job failed)."""
+    from print_studio.print_studio.doctype.print_studio_job.print_studio_job import enqueue_job
+
+    job = frappe.get_doc("Print Studio Job", job_name)
+    job.check_permission("write")
+    check_access(job.reference_doctype)
+    job.db_set({"status": "Queued", "error_log": ""})
+    enqueue_job(job.name)
+
+
 @frappe.whitelist()
 def get_job(job_name: str) -> dict:
     job = frappe.get_doc("Print Studio Job", job_name)

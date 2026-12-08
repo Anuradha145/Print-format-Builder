@@ -13,8 +13,8 @@ from print_studio.matching import AUTO, analyse, parse_hints
 from print_studio.render import build
 
 
-def process_job(job_name: str) -> None:
-    job = frappe.get_doc("Print Studio Job", job_name)
+def process_job(job: str) -> None:
+    job = frappe.get_doc("Print Studio Job", job)
     job.db_set("status", "Processing", commit=True)
     _notify(job)
     try:
