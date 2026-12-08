@@ -8,15 +8,27 @@ existing format (from your old ERP, Word, Excel, etc.).
 1. **Read the file.** [pdfplumber](https://github.com/jsvine/pdfplumber) reads every piece of
    text with its exact position, font size and weight, plus lines, boxes, shading and logos.
    Scanned PDFs and PNG/JPEG images are read with Tesseract OCR (optional, see below).
-2. **Fuzzy matching.** Labels such as `Customer Name:`, `Order No`, `Qty`, `Rate` are compared with
-   the labels and fieldnames of the chosen DocType (and its child tables) using string similarity
-   plus a list of common print synonyms (`Price → rate`, `S.No → idx`, `Particulars → item_name`…).
-   The row of table headings that best matches a child table (e.g. `items`) becomes the items table.
-3. **Field mapping (like Data Import).** If every match is clear, the print format is created right
+2. **Find the structure.** Labels and values are paired however the format writes them:
+   `Label: value`, `Label   :   value`, bold label next to a regular value, or a value that runs
+   over several lines (addresses). The items table is found from the row of headings that best
+   matches a child table (e.g. `items`); headings that wrap over several lines or sit under a group
+   heading (`SGST → Rate (%) / Amount`) are read as one, and columns come from the cell borders
+   (or from the heading positions when the table has no borders). A totals row under the table is
+   picked up too.
+3. **Fuzzy matching.** Labels and headings are compared with the labels and fieldnames of the chosen
+   DocType (and its child tables) using string similarity, a list of common print synonyms
+   (`Price → rate`, `S.No → idx`, `Particulars → item_name`…) and a few general rules (a
+   "… No." label with a word from the DocType's name is the document number, "Ship To" addresses
+   are the shipping address, tax/percent columns are never matched to the item rate…).
+4. **Field mapping (like Data Import).** If every match is clear, the print format is created right
    away. Otherwise the job stops at **Needs Mapping** and the workspace shows each label with its
-   sample value, the suggested field and a searchable list of *all* fields of the DocType (or
-   all fields of the items table for columns). Each row can also be kept as the original text or left blank.
-4. **Build.** The page is rebuilt with the same positions as the original. The sample values are
+   sample value, the suggested field and a searchable list of *all* fields of the DocType
+   (child-table fields included: used outside the table they print the first row), or of the
+   items table for columns. Each row can also be kept as the original text or left blank.
+   All other text from the file is listed under **Other text in the file** and can be mapped too.
+   Numbers and dates that are not matched are left blank by default, so values from the sample
+   file are never printed by accident.
+5. **Build.** The page is rebuilt with the same positions as the original. The sample values are
    replaced with `{{ doc.get_formatted(...) }}`, and the sample item rows are replaced with a
    `{% for row in doc.items %}` loop. Content below the table moves down as the table grows.
 
@@ -64,9 +76,8 @@ bench pip install pytesseract numpy
 
 - Only the **first page** of the reference is used.
 - One child table per format (the one whose headings match best).
-- Values are placed to the right of their label on the same line. A value printed *below*
-  its label (e.g. an address block under "Bill To") is kept as static text; map it by
-  adding it to the HTML or by using a comment line.
+- A value printed *below* its label on the next line (not beside it) is not paired automatically;
+  map it from **Other text in the file**.
 - Fonts are approximated with Helvetica/Arial, Times or Courier.
 - Word/Excel files: export them to PDF first.
 

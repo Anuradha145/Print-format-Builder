@@ -28,7 +28,9 @@ def process_job(job: str) -> None:
             content = content.encode()
         catalog = field_catalog(job.reference_doctype)
         layout = extract_page(content)
-        layout, rows = analyse(layout, catalog, parse_hints(job.comments or "", catalog))
+        layout, rows = analyse(
+            layout, catalog, parse_hints(job.comments or "", catalog), doctype=job.reference_doctype
+        )
         if not rows:
             raise ValueError(
                 _("No labels matching {0} fields were found in the file.").format(
